@@ -40,21 +40,12 @@ if (!fs.existsSync(state.SCENES_DIR)) fs.mkdirSync(state.SCENES_DIR, { recursive
  */
 state.syncActivePost = async function() {
   try {
-    // 1. Si hay un post activo seleccionado manualmente, verificar si sigue pendiente
+    // 1. Si hay un post activo seleccionado manualmente, fijarlo directamente
     if (state.MANUAL_ACTIVE_POST) {
-      const res = await axios.get(
-        `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${state.MANUAL_ACTIVE_POST}&limit=1`,
-        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
-      )
-      if (res.data && res.data.length > 0 && res.data[0].status !== 'publicado_todo') {
-        state.TODAY = res.data[0].date
-        state.SCENES_DIR = path.join(SCENES_BASE_DIR, state.TODAY)
-        if (!fs.existsSync(state.SCENES_DIR)) fs.mkdirSync(state.SCENES_DIR, { recursive: true })
-        return true
-      } else {
-        // Si ya fue publicado, limpiamos la selección manual
-        state.MANUAL_ACTIVE_POST = null
-      }
+      state.TODAY = state.MANUAL_ACTIVE_POST
+      state.SCENES_DIR = path.join(SCENES_BASE_DIR, state.TODAY)
+      if (!fs.existsSync(state.SCENES_DIR)) fs.mkdirSync(state.SCENES_DIR, { recursive: true })
+      return true
     }
 
     // 2. Fallback: buscar el post pendiente más antiguo (FIFO)

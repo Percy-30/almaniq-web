@@ -59,8 +59,31 @@ export async function POST(request: NextRequest) {
     let postType: 'trend' | 'ephemeris' = 'ephemeris';
     let slugTopic = '';
 
-    // 1. Si se solicita una tendencia específica
-    if (body.trend_id) {
+    let existingTargetPost: any = null;
+
+    // 0. Si se solicita la generación de un post específico por su slug (ej: 2026-07-20_ismael-el-mayo-zamba_327)
+    if (body.date && body.date.includes('_')) {
+      const { data: postFound } = await supabaseServer
+        .from('daily_content')
+        .select('*')
+        .eq('date', body.date)
+        .maybeSingle();
+
+      if (postFound) {
+        existingTargetPost = postFound;
+        console.log('🌟 Regenerando post específico seleccionado de la cola:', existingTargetPost.date);
+        rawEventText = existingTargetPost.ephemeris_text || existingTargetPost.date;
+        topicText = existingTargetPost.ephemeris_text || existingTargetPost.date;
+        postType = 'trend';
+        
+        const dateObj = new Date(`${today}T12:00:00`);
+        const monthNames = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+        historicalDateStr = `${dateObj.getDate()} de ${monthNames[dateObj.getMonth()]} de ${dateObj.getFullYear()}`;
+      }
+    }
+
+    // 1. Si se solicita una tendencia específica por id
+    if (!existingTargetPost && body.trend_id) {
       const { data: trendCuration, error: trendErr } = await supabaseServer
         .from('trend_curation')
         .select('*, trends(*)')
@@ -82,7 +105,7 @@ export async function POST(request: NextRequest) {
       // Marcar como publicado
       await supabaseServer.from('trends').update({ status: 'published' }).eq('id', trendCuration.trend_id);
       postType = 'trend';
-    } else {
+    } else if (!existingTargetPost) {
       // 2. Comportamiento automático clásico (con o sin tendencias ganadoras)
       const { count: postsTodayCount } = await supabaseServer
         .from('daily_content')
@@ -180,15 +203,20 @@ export async function POST(request: NextRequest) {
     console.log(`📅 Fecha a usar: ${historicalDateStr}`)
     console.log(`📖 Tema (Tendencia/Efeméride): ${topicText.substring(0, 100)}...`)
 
-    // Crear slug único para este post usando el timestamp y un extracto del tema
-    const uniqueSlug = `${today}_${slugTopic || 'post'}_${Date.now().toString().slice(-3)}`;
+    // Usar el slug del post existente si fue seleccionado, o crear uno nuevo
+    const uniqueSlug = existingTargetPost ? existingTargetPost.date : `${today}_${slugTopic || 'post'}_${Date.now().toString().slice(-3)}`;
 
-    const savedInitial = await createDailyContent({
-      date: uniqueSlug,
-      ephemeris_text: rawEventText,
-      status: 'generando',
-    })
-    const contentId = savedInitial.id;
+    let contentId = existingTargetPost ? existingTargetPost.id : null;
+    if (existingTargetPost) {
+      await updateDailyContent(contentId, { status: 'generando' });
+    } else {
+      const savedInitial = await createDailyContent({
+        date: uniqueSlug,
+        ephemeris_text: rawEventText,
+        status: 'generando',
+      })
+      contentId = savedInitial.id;
+    }
 
     // 3. Generar guion + prompts con Groq — usar texto con fecha histórica real
     console.log(`🤖 Generando guion con Groq en modo: ${postType}...`)
