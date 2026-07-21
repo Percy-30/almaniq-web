@@ -112,7 +112,7 @@ async function generateProfessionalPost(fechaHistorica, eventoTexto) {
 
   const completion = await groq.chat.completions.create({
     messages: [{ role: 'user', content: promptPost }],
-    model: 'llama-3.3-70b-versatile',
+    model: 'llama-3.1-8b-instant',
     temperature: 0.5,
     max_tokens: 1800,
   })
@@ -249,7 +249,7 @@ ESCENA 3
 
   const completion = await groq.chat.completions.create({
     messages: [{ role: 'user', content: prompt }],
-    model: 'llama-3.3-70b-versatile',
+    model: 'llama-3.1-8b-instant',
     temperature: 0.5,
     max_tokens: 2500,
   })
