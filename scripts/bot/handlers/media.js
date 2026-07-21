@@ -5,6 +5,9 @@ const { truncateAtWord, detectFrameNumber, escapeHTML } = require('../utils/text
 const { selectBGMByContext, findBGMByTag } = require('../utils/bgm')
 const { uploadToGoogleDrive, createDriveClient } = require('../services/drive')
 const { generateYouTubeDescription, cleanScriptWithAI, generateProfessionalPost } = require('../services/groq')
+const { getAudioDir } = require('../utils/paths')
+const { processDownloadQueue } = require('../utils/download-queue')
+const { procesarYPublicarShorts } = require('../services/video-processor')
 const axios = require('axios')
 const fs = require('fs')
 const path = require('path')
@@ -22,6 +25,10 @@ module.exports = function registerMediaHandler(bot) {
   globalBot = bot;
   bot.on('message', async (msg) => {
     if (msg.chat.id !== CHAT_ID) return;
+    
+    // Sincronizar el "Post Activo"
+    await state.syncActivePost();
+
   if (msg.photo || msg.video || msg.document || msg.audio || msg.voice) {
     const isPhoto = !!msg.photo
     const isAudio = !!(msg.audio || msg.voice)

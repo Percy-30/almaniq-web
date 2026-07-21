@@ -5,10 +5,12 @@ const { truncateAtWord, detectFrameNumber, escapeHTML } = require('../utils/text
 const { selectBGMByContext, findBGMByTag } = require('../utils/bgm')
 const { uploadToGoogleDrive, createDriveClient } = require('../services/drive')
 const { generateYouTubeDescription, cleanScriptWithAI, generateProfessionalPost, generateShortsPrompts } = require('../services/groq')
+const { getAudioDir } = require('../utils/paths')
 const axios = require('axios')
 const fs = require('fs')
 const path = require('path')
 const publisher = require('../services/publisher.js')
+const trendScout = require('../services/trend-scout.js')
 const { BOT_TOKEN, CHAT_ID, SUPABASE_URL, SUPABASE_KEY, SCENES_BASE_DIR, INTRO_DIR, OUTRO_DIR, LOGOS_DIR, BGM_DIR } = config
 
 let globalBot = null;
@@ -21,22 +23,32 @@ async function safeSend(text, opts = {}) {
 module.exports = function registerCommands(bot) {
   globalBot = bot;
   bot.on('message', async (msg) => {
+    log('📩', `Mensaje recibido de Chat ID: ${msg.chat.id} (Esperado CHAT_ID: ${CHAT_ID}). Texto: "${msg.text || ''}"`)
     if (msg.chat.id !== CHAT_ID) return;
     const text = (msg.text || '').toLowerCase().trim();
+    
+    // Sincronizar el "Post Activo" en cada mensaje (crea una línea de ensamblaje)
+    await state.syncActivePost();
+    
     if (!text) return;
+    
   if (text === '/start' || text === '/ayuda') {
     await bot.sendMessage(CHAT_ID,
-      `🤖 *Bot CodeHistory Daily activo!*\n\n` +
-      `*Comandos disponibles:*\n` +
-      `🚀 */generar_dia* — Generar efeméride, TXTs y portada del día en Drive\n` +
+      `🤖 *Bot Almaniq activo!*\n\n` +
+      `*Comandos disponibles (Almaniq):*\n` +
+      `🚀 */generar_dia* — Generar contenido del día (Tendencia o Efeméride)\n` +
+      `📊 */cola* — Ver la cola de producción (posts en espera)\n` +
+      `📈 */tendencias_hoy* — Muestra tendencias y su score\n` +
+      `✍️ */agregar_tendencia_manual [txt]* — Añade tendencia manual\n` +
+      `⚠️ */estado_disclosure* — Verifica disclosure de IA\n\n` +
+      `*Comandos clásicos (Video/Audio):*\n` +
       `📋 */escenas* — Imágenes de hoy con sus prompts\n` +
-      `🎨 */generar_escenas* — Generar imágenes con Pollinations\n` +
+      `🎨 */generar_escenas* — Generar imágenes estáticas (Pollinations)\n` +
       `✅ *listo* — Ensamblar el video final cuando termines\n` +
       `🗣️ */voz* — Cambiar el motor de voz para la narración\n` +
       `🎬 */subir_intro* — Subir video de intro (5s)\n` +
       `🏁 */subir_salida* — Subir video de cierre (5s)\n` +
       `🎙️ */subir_audio_completo* — Subir narración completa (se adapta al video)\n` +
-      `🎵 */subir_musica [cat]* — Subir música de fondo propia\n` +
       `🎤 */subir_audio* — Subir MP3 narración por fotograma (F1-F25)\n` +
       `📝 */subir_audio_text* — Pegar texto F1-F25 y generar TTS automáticamente\n` +
       `📊 */audio_estado* — Ver cuántos audios F tienes cargados hoy\n` +
@@ -44,19 +56,19 @@ module.exports = function registerCommands(bot) {
       `🖼️ */subir_portada* — Subir tu portada generada de Copilot\n` +
       `📢 */publicar_post* — Publicar Post Gráfico en Facebook\n` +
       `📝 */ver_descripcion_post* — Ver y copiar la descripción del post\n` +
-      `🎬 */subir_video_shorts* — Subir tu video editado y publicar automáticamente\n` +
       `🎥 */publicar_video* — Publicar vertical 9:16 (TikTok + FB Reel + YT Short)\n` +
-      `🖥️ */publicar_video_16x9* — Publicar horizontal 16:9 (YouTube Video + Facebook Video)\n` +
+      `🖥️ */publicar_video_16x9* — Publicar horizontal 16:9 (YouTube Video + FB Video)\n` +
       `🔍 */estado* — Ver clips guardados + intro/salida activos\n` +
       `🔄 */reset* — Reiniciar el contador de hoy\n` +
-      `🗑️ */limpiar* — Borrar todos los clips del disco\n` +
-      `🛑 */parar* — Cancelar cualquier proceso en curso\n`,
+      `🗑️ */limpiar_mp4* — Borrar todos los clips del disco\n` +
+      `🛑 */parar* — Cancelar cualquier proceso en curso\n` +
+      `⏭️ */saltar_post* — Saltar el post actual si tiene error\n`,
       { parse_mode: 'Markdown' }
     )
-    
     return
   }
-  if (text === '/ver_descripcion_post') {
+
+  if (text === '/ver_descripcion_post') {
     const txtPath = path.join(state.SCENES_DIR, `post_text_${state.TODAY}.txt`)
     if (fs.existsSync(txtPath)) {
       const desc = fs.readFileSync(txtPath, 'utf8')
@@ -64,6 +76,66 @@ module.exports = function registerCommands(bot) {
       await safeSend(`\`\`\`\n${desc}\n\`\`\``, { parse_mode: 'Markdown' })
     } else {
       await safeSend('❌ No se encontró la descripción del post para hoy. Genera primero el día o usa /publicar_post para crearla.')
+    }
+    return
+  }
+
+  // /saltar_post — Marcar el post actual como completado/saltado para procesar el siguiente
+  if (text === '/saltar_post') {
+    if (!state.TODAY) return;
+    try {
+      await axios.patch(
+        `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${state.TODAY}`,
+        { status: 'publicado_todo' },
+        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      )
+      await bot.sendMessage(CHAT_ID, `⏭️ *Post saltado:*\n${state.TODAY} ha sido marcado como publicado.\nEl bot pasará al siguiente en la línea de ensamblaje.`, { parse_mode: 'Markdown' });
+      await state.syncActivePost(); // Resincronizar inmediatamente
+    } catch (err) {
+      await bot.sendMessage(CHAT_ID, `❌ Error al saltar post: ${err.message}`);
+    }
+    return;
+  }
+
+  // /cola — Ver la lista de producción pendiente en la base de datos
+  if (text === '/cola' || text === '/queue') {
+    try {
+      const res = await axios.get(
+        `${SUPABASE_URL}/rest/v1/daily_content?status=neq.publicado_todo&order=created_at.asc`,
+        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      )
+      
+      if (!res.data || res.data.length === 0) {
+        await bot.sendMessage(CHAT_ID, "📭 <b>Cola de producción vacía.</b>\n\nUsa /generar_dia para añadir un nuevo post a la cola.", { parse_mode: 'HTML' })
+        return
+      }
+      
+      let message = `📊 <b>Cola de Producción Activa (${res.data.length} posts)</b>\n\n`
+      const inlineKeyboard = []
+      
+      res.data.forEach((post, index) => {
+        const isActive = post.date === state.TODAY
+        const isActiveLabel = isActive ? '🔥 <b>[ACTIVO]</b>' : '⏳ [En espera]'
+        const escapedText = post.ephemeris_text ? escapeHTML(post.ephemeris_text.substring(0, 100) + '...') : 'Sin texto generado aún'
+        message += `${index + 1}. ${isActiveLabel} <code>${escapeHTML(post.date)}</code>\n📝 ${escapedText}\n⚙️ Estado: <i>${escapeHTML(post.status)}</i>\n\n`
+        
+        if (!isActive) {
+          const label = post.date.substring(11, 40) || post.date
+          inlineKeyboard.push([{
+            text: `🎯 Activar #${index + 1} (${label})`,
+            callback_data: `act_post_${post.date}`
+          }])
+        }
+      })
+      
+      const opts = { parse_mode: 'HTML' }
+      if (inlineKeyboard.length > 0) {
+        opts.reply_markup = { inline_keyboard: inlineKeyboard }
+      }
+      
+      await bot.sendMessage(CHAT_ID, message, opts)
+    } catch (err) {
+      await bot.sendMessage(CHAT_ID, `❌ Error al obtener la cola: ${err.message}`)
     }
     return
   }
@@ -220,7 +292,7 @@ module.exports = function registerCommands(bot) {
         // Prompt profesional de Director de Contenido
         const groq = new Groq({ apiKey: process.env.GROQ_API_KEY })
         const promptPost = [
-          'Actúa como Director de Contenido de CodeHistory Daily, una marca especializada en historia de la tecnología, programación, software, Internet, inteligencia artificial y ciberseguridad.',
+          'Actúa como Director de Contenido de Almaniq, una marca especializada en historia de la tecnología, programación, software, Internet, inteligencia artificial y ciberseguridad.',
           '',
           'Tu misión es crear una publicación profesional, formal, atractiva y potencialmente viral para Facebook, TikTok, Instagram, LinkedIn y YouTube Community.',
           '',
@@ -237,13 +309,13 @@ module.exports = function registerCommands(bot) {
           '5. Relaciona el acontecimiento con el mundo digital actual.',
           '6. Utiliza emojis de forma moderada y elegante.',
           '7. Finaliza con una pregunta que invite al debate y aumente la interacción.',
-          '8. Incluye una llamada a la acción para visitar CodeHistory Daily.',
+          '8. Incluye una llamada a la acción para visitar Almaniq.',
           '9. Agrega hashtags estratégicos relacionados con tecnología, historia e innovación.',
           '10. El texto debe parecer escrito por un medio especializado en tecnología.',
           '',
           'Devuelve el resultado EXACTAMENTE con esta estructura (sin añadir texto extra fuera de ella):',
           '',
-          '🚀 CodeHistory Daily | Efeméride Tecnológica del Día',
+          '🚀 Almaniq | Efeméride Tecnológica del Día',
           '',
           `📅 ${fechaHistorica}`,
           '',
@@ -255,15 +327,15 @@ module.exports = function registerCommands(bot) {
           '🌍 Más historias tecnológicas:',
           'https://code-history-day-web-alpha.vercel.app',
           '',
-          '▶️ youtube.com/@CodeHistoryDaily',
+          '▶️ youtube.com/@Almaniq',
           '',
-          '🎵 tiktok.com/@codehistorydaily',
+          '🎵 tiktok.com/@Almaniq',
           '',
-          '📱 facebook.com/CodeHistoryDaily',
+          '📱 facebook.com/Almaniq',
           '',
           '💬 [PREGUNTA PARA LA COMUNIDAD — una pregunta atractiva que invite al debate]',
           '',
-          '[15 HASHTAGS RELEVANTES separados por espacios — incluye siempre #CodeHistoryDaily #HistoriaDelCódigo #ATPDev #Programacion #Tecnologia #Historia]',
+          '[15 HASHTAGS RELEVANTES separados por espacios — incluye siempre #Almaniq #HistoriaDelCódigo #ATPDev #Programacion #Tecnologia #Historia]',
         ].join('\n')
 
         const completion = await groq.chat.completions.create({
@@ -282,14 +354,14 @@ module.exports = function registerCommands(bot) {
 
       // Usar post generado por IA o fallback mínimo
       const postToSave = generatedPost || (
-        `🚀 CodeHistory Daily | Efeméride Tecnológica del Día\n\n` +
+        `🚀 Almaniq | Efeméride Tecnológica del Día\n\n` +
         `📅 ${state.TODAY}\n\n` +
-        `Descubre la historia tecnológica de hoy en CodeHistory Daily.\n\n` +
+        `Descubre la historia tecnológica de hoy en Almaniq.\n\n` +
         `🌍 Más historias tecnológicas:\nhttps://code-history-day-web-alpha.vercel.app\n\n` +
-        `▶️ youtube.com/@CodeHistoryDaily\n\n` +
-        `🎵 tiktok.com/@codehistorydaily\n\n` +
-        `📱 facebook.com/CodeHistoryDaily\n\n` +
-        `#CodeHistoryDaily #HistoriaDelCódigo #ATPDev #Tecnologia #Historia`
+        `▶️ youtube.com/@Almaniq\n\n` +
+        `🎵 tiktok.com/@Almaniq\n\n` +
+        `📱 facebook.com/Almaniq\n\n` +
+        `#Almaniq #HistoriaDelCódigo #ATPDev #Tecnologia #Historia`
       )
 
       fs.writeFileSync(txtPath, postToSave, 'utf8')
@@ -348,11 +420,7 @@ module.exports = function registerCommands(bot) {
     return
   }
 
-  if (text.startsWith('/generar_dia')) {
-    const parts = (msg.text || '').trim().split(' ')
-    const specificDate = parts.length > 1 ? parts[1] : null
-    const targetDate = specificDate || state.TODAY
-
+  bot.generarContenidoCompleto = async function(targetDate, trendId = null) {
     await bot.sendMessage(CHAT_ID,
       `🚀 *Iniciando generación completa para ${targetDate}...*\n` +
       `Esto puede tardar 30-60 segundos. Te aviso cuando termine.`,
@@ -361,9 +429,13 @@ module.exports = function registerCommands(bot) {
 
     try {
       // 1. Llamar al cron del servidor para generar todo (guión, TXTs, portada en Drive)
-      const appUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'
+      const appUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3001'
       const cronPayload = { secret: process.env.CRON_SECRET || '' }
-      if (specificDate) cronPayload.date = specificDate
+      if (trendId) {
+        cronPayload.trend_id = trendId
+      } else {
+        cronPayload.date = targetDate
+      }
 
       await bot.sendMessage(CHAT_ID, `⚙️ Paso 1/3 — Generando guión con Groq AI...`)
       const cronRes = await axios.post(`${appUrl}/api/cron/generate`, cronPayload, { timeout: 120000 })
@@ -372,20 +444,21 @@ module.exports = function registerCommands(bot) {
         throw new Error(cronRes.data.error || 'Error desconocido en el cron')
       }
 
+      const generatedSlug = cronRes.data.date; // Esto tendrá el uniqueSlug de Supabase
+
       await bot.sendMessage(CHAT_ID, `✅ Guión generado (${cronRes.data.scenes_count} escenas). Paso 2/3 — Descargando archivos...`)
 
       // 2. Actualizar state.TODAY y state.SCENES_DIR a la fecha generada
-      state.TODAY = targetDate
+      state.TODAY = generatedSlug
       state.SCENES_DIR = path.join(SCENES_BASE_DIR, state.TODAY)
       if (!fs.existsSync(state.SCENES_DIR)) fs.mkdirSync(state.SCENES_DIR, { recursive: true })
 
-      // 3. Descargar los TXTs desde Drive (leer de Supabase para obtener el folder ID)
-      // Usamos las constantes del nivel superior: SUPABASE_URL y SUPABASE_KEY (definidas al inicio del archivo)
+      // 3. Descargar los TXTs desde Supabase
       let metaAIPromptText = null
 
       if (SUPABASE_URL && SUPABASE_KEY) {
         const supaRes = await axios.get(
-          `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${targetDate}&limit=1&select=ephemeris_text,video_script,scenes`,
+          `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${generatedSlug}&limit=1&select=ephemeris_text,video_script,scenes`,
           { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
         )
         const supaData = supaRes.data
@@ -395,7 +468,8 @@ module.exports = function registerCommands(bot) {
           const scenes = record.scenes || []
 
           // Reconstruir el prompt de Meta AI localmente (igual que en el cron)
-          const dateObj = new Date(`${targetDate}T12:00:00`)
+          const baseDate = targetDate.substring(0, 10)
+          const dateObj = new Date(`${baseDate}T12:00:00`)
           const formattedDate = dateObj.toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })
           const ephemerisTitleMatch = ephemerisText.split('.')[0] || 'Evento Histórico'
 
@@ -404,7 +478,7 @@ module.exports = function registerCommands(bot) {
           let historicalDateStr = formattedDate // fallback: fecha actual si no encontramos la histórica
           try {
             const ephemRes = await axios.get(
-              `${SUPABASE_URL}/rest/v1/ephemerides?display_date=eq.${targetDate}&limit=1&select=historical_day,historical_month,historical_year`,
+              `${SUPABASE_URL}/rest/v1/ephemerides?display_date=eq.${baseDate}&limit=1&select=historical_day,historical_month,historical_year`,
               { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
             )
             if (Array.isArray(ephemRes.data) && ephemRes.data.length > 0) {
@@ -420,9 +494,9 @@ module.exports = function registerCommands(bot) {
           }
 
           // Generar TXT del guión de audio desde las escenas de Supabase
-          let textAudio = `=== GUIÓN DE AUDIO - ${targetDate} ===\n\n`
-          let textVideo = `=== PROMPTS DE ANIMACIÓN (META AI) - ${targetDate} ===\n\n`
-          let textImagenes = `=== PROMPTS DE IMAGEN - ${targetDate} ===\n\n`
+          let textAudio = `=== GUIÓN DE AUDIO - ${generatedSlug} ===\n\n`
+          let textVideo = `=== PROMPTS DE ANIMACIÓN (META AI) - ${generatedSlug} ===\n\n`
+          let textImagenes = `=== PROMPTS DE IMAGEN - ${generatedSlug} ===\n\n`
 
           scenes.forEach((scene, sIndex) => {
             const sceneHeader = `--- ESCENA ${sIndex + 1} ---\n`
@@ -472,22 +546,22 @@ Aquí tienes *toda la narración para el audio del video*:
 Empezamos con el FOTOGRAMA 1`
 
           // Guardar TXTs en la carpeta del día
-          fs.writeFileSync(path.join(state.SCENES_DIR, `01_guion_audio_${targetDate}.txt`), textAudio, 'utf8')
-          fs.writeFileSync(path.join(state.SCENES_DIR, `03_prompts_video_animacion_${targetDate}.txt`), textVideo, 'utf8')
-          fs.writeFileSync(path.join(state.SCENES_DIR, `02_prompts_imagenes_${targetDate}.txt`), textImagenes, 'utf8')
-          fs.writeFileSync(path.join(state.SCENES_DIR, `06_prompt_meta_ai_master_${targetDate}.txt`), metaAIPromptText, 'utf8')
+          fs.writeFileSync(path.join(state.SCENES_DIR, `01_guion_audio_${generatedSlug}.txt`), textAudio, 'utf8')
+          fs.writeFileSync(path.join(state.SCENES_DIR, `03_prompts_video_animacion_${generatedSlug}.txt`), textVideo, 'utf8')
+          fs.writeFileSync(path.join(state.SCENES_DIR, `02_prompts_imagenes_${generatedSlug}.txt`), textImagenes, 'utf8')
+          fs.writeFileSync(path.join(state.SCENES_DIR, `06_prompt_meta_ai_master_${generatedSlug}.txt`), metaAIPromptText, 'utf8')
 
-          await bot.sendMessage(CHAT_ID, `✅ Paso 2/4 — 4 archivos TXT guardados en \`scenes/${targetDate}/\``)
+          await bot.sendMessage(CHAT_ID, `✅ Paso 2/4 — 4 archivos TXT guardados en \`scenes/${generatedSlug}/\``)
 
           // ── Generar Prompts para Shorts (Luma/Veo 3) ─────────────────────────
           await bot.sendMessage(CHAT_ID, `🎬 Paso 3/4 — Generando prompts cinematográficos para Shorts con IA...`)
           try {
             const shortsPrompts = await generateShortsPrompts(
-              historicalDateStr || targetDate,
+              historicalDateStr || generatedSlug,
               ephemerisTitleMatch || 'Evento Histórico',
               ephemerisText || 'Efeméride tecnológica.'
             )
-            fs.writeFileSync(path.join(state.SCENES_DIR, `07_prompts_shorts_luma_${targetDate}.txt`), shortsPrompts, 'utf8')
+            fs.writeFileSync(path.join(state.SCENES_DIR, `07_prompts_shorts_luma_${generatedSlug}.txt`), shortsPrompts, 'utf8')
             
             const scenesOut = shortsPrompts.split('|||ESCENA|||')
             await bot.sendMessage(CHAT_ID, `🎥 *Prompts para Shorts (Cópialos uno por uno):*`, { parse_mode: 'Markdown' })
@@ -510,8 +584,8 @@ Empezamos con el FOTOGRAMA 1`
       if (metaAIPromptText) {
         // Enviar primero el contexto
         await bot.sendMessage(CHAT_ID,
-          `🤖 *¡Generación completa para ${targetDate}!*\n\n` +
-          `💾 Archivos guardados en: \`scripts/downloads/scenes/${targetDate}/\`\n` +
+          `🤖 *¡Generación completa para ${generatedSlug}!*\n\n` +
+          `💾 Archivos guardados en: \`scripts/downloads/scenes/${generatedSlug}/\`\n` +
           `📊 Supabase: ✅ | 📂 Drive: ✅ | 📝 TXTs: ✅\n\n` +
           `Copia el siguiente texto y pégalo en *Meta AI* en WhatsApp:`,
           { parse_mode: 'Markdown' }
@@ -520,7 +594,7 @@ Empezamos con el FOTOGRAMA 1`
         await bot.sendMessage(CHAT_ID, `\`\`\`\n${metaAIPromptText}\n\`\`\``, { parse_mode: 'Markdown' })
       } else {
         await bot.sendMessage(CHAT_ID,
-          `🤖 *¡Generación completa para ${targetDate}!*\n\nDrive y Supabase actualizados.\n` +
+          `🤖 *¡Generación completa para ${generatedSlug}!*\n\nDrive y Supabase actualizados.\n` +
           `Usa /escenas para ver las imágenes.`,
           { parse_mode: 'Markdown' }
         )
@@ -534,6 +608,13 @@ Empezamos con el FOTOGRAMA 1`
         await bot.sendMessage(CHAT_ID, `❌ Error generando el día: ${err.response?.data?.details || err.message}`)
       }
     }
+  }
+
+  if (text.startsWith('/generar_dia')) {
+    const parts = (msg.text || '').trim().split(' ')
+    const specificDate = parts.length > 1 ? parts[1] : null
+    const targetDate = specificDate || state.TODAY
+    await bot.generarContenidoCompleto(targetDate)
     return
   }
 
@@ -541,7 +622,7 @@ Empezamos con el FOTOGRAMA 1`
   if (text.startsWith('/escenas')) {
     const parts = text.split(' ')
     const specificDate = parts.length > 1 ? parts[1] : null
-    await enviarEscenasDeHoy(specificDate)
+    await bot.enviarEscenasDeHoy(specificDate)
     return
   }
 
@@ -554,13 +635,11 @@ Empezamos con el FOTOGRAMA 1`
     
     try {
       const payload = {
-        secret: process.env.CRON_SECRET || ''
-      }
-      if (specificDate) {
-        payload.date = specificDate
+        secret: process.env.CRON_SECRET || '',
+        date: specificDate || state.TODAY
       }
       
-      const appUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'
+      const appUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3001'
       const res = await axios.post(`${appUrl}/api/daily-content/generate-images`, payload)
       
       if (res.data.success) {
@@ -986,7 +1065,137 @@ Empezamos con el FOTOGRAMA 1`
     return
   }
 
+  // /estado — Ver clips guardados + intro/salida activos
+  if (text === '/estado') {
+    const existingClips = fs.existsSync(state.SCENES_DIR) ? fs.readdirSync(state.SCENES_DIR).filter(f => f.endsWith('.mp4') && !f.includes('final') && !f.includes('output') && !f.includes('proc_')) : []
+    const introFiles = fs.existsSync(INTRO_DIR) ? fs.readdirSync(INTRO_DIR).filter(f => f.endsWith('.mp4')) : []
+    const outroFiles = fs.existsSync(OUTRO_DIR) ? fs.readdirSync(OUTRO_DIR).filter(f => f.endsWith('.mp4')) : []
+    
+    await bot.sendMessage(CHAT_ID,
+      `📊 *Estado actual (${state.TODAY}):*\n\n` +
+      `🎥 Clips guardados: *${existingClips.length}*\n` +
+      `🎬 Intro activo: ${introFiles.length > 0 ? '✅ Sí' : '❌ No'}\n` +
+      `🏁 Salida activa: ${outroFiles.length > 0 ? '✅ Sí' : '❌ No'}\n` +
+      `🗣️ Voz actual: *${state.motorVozActivo}*\n\n` +
+      `Para ver el estado de los audios, usa /audio_estado.`,
+      { parse_mode: 'Markdown' }
+    )
+    return
+  }
+
+  // /reset — Reiniciar el contador de hoy
+  if (text === '/reset') {
+    state.sceneCounter = 0
+    state.audioUploadCounter = 0
+    state.downloadQueue = []
+    state.receivedScenes = []
+    state.failedClips = []
+    state.isDownloading = false
+    await bot.sendMessage(CHAT_ID, '🔄 *Contadores reiniciados.*\n\nLa próxima escena que envíes se guardará como la #1.', { parse_mode: 'Markdown' })
+    return
+  }
+
+  // /limpiar_mp4 — Borrar todos los clips del disco
+  if (text === '/limpiar_mp4') {
+    if (fs.existsSync(state.SCENES_DIR)) {
+      // Solo borrar los videos (.mp4) generados de escenas para evitar borrar guiones o audios completos por error
+      const files = fs.readdirSync(state.SCENES_DIR)
+      let deleted = 0
+      files.forEach(f => {
+        if (f.endsWith('.mp4') && f.includes('escena')) {
+          try {
+            fs.unlinkSync(path.join(state.SCENES_DIR, f))
+            deleted++
+          } catch(e) {}
+        }
+      })
+      state.sceneCounter = 0
+      state.downloadQueue = []
+      state.receivedScenes = []
+      await bot.sendMessage(CHAT_ID, `🗑️ *Limpieza completada.*\n\nSe eliminaron ${deleted} clips de video de la carpeta de hoy. Los contadores fueron reiniciados.`, { parse_mode: 'Markdown' })
+    } else {
+      await bot.sendMessage(CHAT_ID, '⚠️ No hay ninguna carpeta para hoy todavía.')
+    }
+    return
+  }
+
+  // /voz — Cambiar el motor de voz para la narración
+  if (text === '/voz') {
+    const opts = {
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '🇲🇽 Jorge (Hombre - México)', callback_data: 'voice_es-MX-JorgeNeural' },
+            { text: '🇪🇸 Elvira (Mujer - España)', callback_data: 'voice_es-ES-ElviraNeural' }
+          ],
+          [
+            { text: '🇲🇽 Dalia (Mujer - México)', callback_data: 'voice_es-MX-DaliaNeural' },
+            { text: '🇪🇸 Álvaro (Hombre - España)', callback_data: 'voice_es-ES-AlvaroNeural' }
+          ]
+        ]
+      }
+    }
+    await bot.sendMessage(CHAT_ID, `🗣️ *Selecciona la voz para el video:*\n\n_(Motor actual: ${state.motorVozActivo})_`, { parse_mode: 'Markdown', ...opts })
+    return
+  }
+
+  // /publicar_video_16x9 — Publicar horizontal 16:9 (YouTube Video + Facebook Video)
+  if (text === '/publicar_video_16x9') {
+    const formatsToCheck = [
+      { file: `${state.TODAY}_horizontal_16x9.mp4`, label: '🖥️ Horizontal 16:9' },
+      { file: `${state.TODAY}_master.mp4`,        label: '🎬 Master (16:9 esperado)' },
+    ]
+    let horizPath = null
+    let horizLabel = ''
+    for (const f of formatsToCheck) {
+      const p = path.join(state.SCENES_DIR, f.file)
+      if (fs.existsSync(p)) { horizPath = p; horizLabel = f.label; break }
+    }
+
+    if (!horizPath) {
+      await bot.sendMessage(CHAT_ID,
+        `❌ No se encontró ningún video horizontal para hoy.\n` +
+        `Asegúrate de haber ensamblado el video con *listo* y de que se haya generado la versión 16:9.`,
+        { parse_mode: 'Markdown' }
+      )
+      return
+    }
+
+    const sizeMB = (fs.statSync(horizPath).size / 1024 / 1024).toFixed(1)
+    
+    let postTextPreview = 'Sin descripción disponible.'
+    try {
+      const txtPath = path.join(state.SCENES_DIR, `post_text_${state.TODAY}.txt`)
+      if (fs.existsSync(txtPath)) postTextPreview = fs.readFileSync(txtPath, 'utf8').substring(0, 300)
+    } catch(_) {}
+
+    await bot.sendMessage(CHAT_ID,
+      `🎥 *Previsualización antes de publicar (16:9):*\n\n` +
+      `📁 Archivo: \`${path.basename(horizPath)}\`\n` +
+      `📦 Tamaño: *${sizeMB} MB*\n` +
+      `🏷️ Formato: ${horizLabel}\n\n` +
+      `📝 *Descripción Base:*\n${postTextPreview}...\n\n` +
+      `¿Publicar en YouTube Video (Largo) y Facebook Video?`,
+      {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '✅ Publicar en YouTube y FB (16:9)', callback_data: 'confirm_publish_16x9' }
+            ],
+            [
+              { text: '❌ Cancelar', callback_data: 'cancel_publish_video' }
+            ]
+          ]
+        }
+      }
+    )
+    bot._pendingHorizPath = horizPath
+    return
+  }
+
   // /prompt_portada — Enviar el prompt de Copilot
+
   if (text === '/prompt_portada') {
     await bot.sendMessage(CHAT_ID, `🔍 Buscando el prompt de portada en Drive...`)
     try {
@@ -1021,7 +1230,44 @@ Empezamos con el FOTOGRAMA 1`
       await bot.sendMessage(CHAT_ID, `\`\`\`\n${String(promptContent)}\n\`\`\``, { parse_mode: 'Markdown' })
     } catch (err) {
       log('❌', `Error obteniendo prompt: ${err.message}`)
-      await bot.sendMessage(CHAT_ID, `⚠️ No pude obtener el prompt: ${err.message}`)
+      await bot.sendMessage(CHAT_ID, `⚠️ El prompt de portada no está disponible para este post. (Probablemente sea una Tendencia o no se subió a Drive).`)
+    }
+    return
+  }
+
+  // /ver_descripcion_post — Ver la descripción para redes sociales
+  if (text === '/ver_descripcion_post') {
+    await bot.sendMessage(CHAT_ID, `🔍 Buscando la descripción del post en Drive...`)
+    try {
+      const { google } = require('googleapis')
+      const oauth2 = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)
+      oauth2.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN })
+      const drive = google.drive({ version: 'v3', auth: oauth2 })
+
+      // Buscar carpeta de hoy
+      const folderSearch = await drive.files.list({
+        q: `'${process.env.GOOGLE_DRIVE_FOLDER_ID}' in parents and name='${state.TODAY}' and mimeType='application/vnd.google-apps.folder'`,
+        fields: 'files(id,name)'
+      })
+      const dayFolder = folderSearch.data.files[0]
+      if (!dayFolder) throw new Error('Carpeta del día no encontrada en Drive.')
+
+      // Buscar archivo de la descripción
+      const filesRes = await drive.files.list({
+        q: `'${dayFolder.id}' in parents and name contains '05_social_media_post'`,
+        fields: 'files(id,name)'
+      })
+      const descFile = filesRes.data.files[0]
+      if (!descFile) throw new Error('No se encontró el archivo de la descripción en Drive.')
+
+      const descRes = await drive.files.get({ fileId: descFile.id, alt: 'media' })
+      const descContent = descRes.data
+
+      await bot.sendMessage(CHAT_ID, `📝 *DESCRIPCIÓN DEL POST:*\n\nCopia el texto de abajo para publicar en tus redes:`, { parse_mode: 'Markdown' })
+      await bot.sendMessage(CHAT_ID, `\`\`\`text\n${String(descContent)}\n\`\`\``, { parse_mode: 'Markdown' })
+    } catch (err) {
+      log('❌', `Error obteniendo descripción: ${err.message}`)
+      await bot.sendMessage(CHAT_ID, `⚠️ No pude obtener la descripción. Asegúrate de que el archivo '05_social_media_post' exista en Drive. (${err.message})`)
     }
     return
   }
@@ -1031,6 +1277,105 @@ Empezamos con el FOTOGRAMA 1`
     state.pendingUploadMode = 'portada'
     await bot.sendMessage(CHAT_ID, `🖼️ *Modo: Subir PORTADA activado*\n\nEnvíame la imagen que generaste en Copilot (asegúrate de enviarla como FOTO/IMAGEN, no como archivo).\nReemplazará la portada generada automáticamente para los posts de hoy.`, { parse_mode: 'Markdown' })
     return
+  }
+
+  // ── Almaniq Comandos ────────────────────────────────────
+  if (text === '/tendencias_hoy') {
+    await bot.sendMessage(CHAT_ID, '🔍 Buscando tendencias de hoy...');
+    try {
+      const pendingRes = await axios.get(
+        `${SUPABASE_URL}/rest/v1/trends?status=eq.pending&limit=15`,
+        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      );
+      const pendingTrends = pendingRes.data || [];
+      
+      const approvedRes = await axios.get(
+        `${SUPABASE_URL}/rest/v1/trend_curation?select=*,trends(*)&safety_flag=eq.false`,
+        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      );
+      
+      // Ordenar por score de originalidad descendente y filtrar vacías
+      const approvedTrends = (approvedRes.data || [])
+        .filter(t => t.trends && t.trends.status === 'approved')
+        .sort((a, b) => (b.originality_score || 0) - (a.originality_score || 0))
+        .slice(0, 8); // Máximo 8 trends destacados
+
+      let msg = `📈 <b>Tendencias de hoy (Ordenadas por originalidad):</b>\n\n`;
+      msg += `✅ <b>Aprobadas (Selecciona el botón de abajo para generar):</b>\n`;
+      
+      const buttons = [];
+      
+      if (approvedTrends && approvedTrends.length) {
+          approvedTrends.forEach((t, index) => {
+              msg += `${index + 1}. <b>${escapeHTML(t.trends.topic)}</b> (Score: <code>${t.originality_score}</code>)\n`;
+              
+              // Agregar botón para este index
+              buttons.push({
+                text: `🚀 #${index + 1}`,
+                callback_data: `gen_tr_${t.trend_id.substring(0, 36)}`
+              });
+          });
+      } else {
+          msg += `Ninguna tendencia aprobada aún.\n`;
+      }
+      
+      msg += `\n⏳ <b>Pendientes de curaduría:</b>\n`;
+      if (pendingTrends && pendingTrends.length) {
+          pendingTrends.forEach(t => {
+              msg += `- ${escapeHTML(t.topic)} [${escapeHTML(t.source)}]\n`;
+          });
+      } else {
+          msg += `No hay tendencias pendientes.\n`;
+      }
+      
+      // Organizar botones en filas de 4
+      const inlineKeyboard = [];
+      if (buttons.length > 0) {
+        for (let i = 0; i < buttons.length; i += 4) {
+          inlineKeyboard.push(buttons.slice(i, i + 4));
+        }
+      }
+
+      await bot.sendMessage(CHAT_ID, msg, {
+        parse_mode: 'HTML',
+        reply_markup: inlineKeyboard.length > 0 ? { inline_keyboard: inlineKeyboard } : undefined
+      });
+    } catch(err) {
+      await bot.sendMessage(CHAT_ID, '❌ Error obteniendo tendencias: ' + err.message);
+    }
+    return;
+  }
+
+  if (text === '/scout_tendencias') {
+    await bot.sendMessage(CHAT_ID, '🚀 *Iniciando rastreo de tendencias* (Google Trends & NewsAPI)...', { parse_mode: 'Markdown' });
+    try {
+      const newTrendsCount = await trendScout.runScout();
+      await bot.sendMessage(CHAT_ID, `✅ Rastreo finalizado. Se procesaron *${newTrendsCount}* nuevas tendencias.\n\nUsa /tendencias_hoy para ver los resultados.`, { parse_mode: 'Markdown' });
+    } catch(err) {
+      await bot.sendMessage(CHAT_ID, '❌ Error en el rastreo de tendencias: ' + err.message);
+    }
+    return;
+  }
+
+  if (text.startsWith('/agregar_tendencia_manual ')) {
+    const topic = text.replace('/agregar_tendencia_manual ', '').trim();
+    if (!topic) return;
+    try {
+      await axios.post(
+        `${SUPABASE_URL}/rest/v1/trends`,
+        { source: 'manual', topic, status: 'pending' },
+        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      );
+      await bot.sendMessage(CHAT_ID, `✅ Tendencia manual añadida:\n"${topic}"\n\nSerá curada en la próxima pasada.`);
+    } catch(err) {
+      await bot.sendMessage(CHAT_ID, '❌ Error: ' + err.message);
+    }
+    return;
+  }
+  
+  if (text === '/estado_disclosure') {
+    await bot.sendMessage(CHAT_ID, '⚠️ El disclosure de IA es *OBLIGATORIO* en todas las publicaciones según política 2026. Al publicar el video, el sistema lo marcará automáticamente en YouTube y TikTok.');
+    return;
   }
 
   // ── Recibir audio, imagen, video o documento ──────────────────────────────

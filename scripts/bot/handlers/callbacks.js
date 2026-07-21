@@ -25,6 +25,90 @@ module.exports = function registerCallbacks(bot) {
     const chatId = callbackQuery.message.chat.id;
     const messageId = callbackQuery.message.message_id;
 
+    // Sincronizar el "Post Activo" al recibir un botón
+    await state.syncActivePost();
+
+    // Generar tendencia seleccionada
+    if (data.startsWith('gen_tr_')) {
+      const trendId = data.replace('gen_tr_', '');
+      await bot.answerCallbackQuery(callbackQuery.id);
+      try {
+        await bot.editMessageReplyMarkup({ inline_keyboard: [] }, { chat_id: chatId, message_id: messageId });
+      } catch (err) { /* Ignorar si ya se quitó */ }
+      await bot.generarContenidoCompleto(state.TODAY, trendId);
+      return;
+    }
+
+    // Activar un post de la cola manualmente
+    if (data.startsWith('act_post_')) {
+      const slug = data.replace('act_post_', '');
+      await bot.answerCallbackQuery(callbackQuery.id);
+      
+      state.MANUAL_ACTIVE_POST = slug;
+      await state.syncActivePost();
+      
+      await bot.editMessageReplyMarkup({ inline_keyboard: [] }, { chat_id: chatId, message_id: messageId });
+      await bot.sendMessage(chatId, `🎯 *Post activo cambiado a:*\n\`${slug}\`\n\nAhora todos los comandos clásicos (/escenas, listo, /publicar_video, etc.) se ejecutarán sobre este post.`, { parse_mode: 'Markdown' });
+      return;
+    }
+    
+    // Ignorar viejo código
+    if (false) {
+      return;
+
+        await bot.sendMessage(chatId, `⚙️ Paso 1/3 — Generando guión con Groq AI para la tendencia seleccionada...`)
+        const cronRes = await axios.post(`${appUrl}/api/cron/generate`, cronPayload, { timeout: 120000 })
+
+        if (!cronRes.data.success) {
+          throw new Error(cronRes.data.error || 'Error en la generación del cron')
+        }
+
+        const generatedSlug = cronRes.data.date;
+        
+        await bot.sendMessage(chatId, `✅ Guión generado (${cronRes.data.scenes_count} escenas). Paso 2/3 — Descargando archivos...`)
+
+        // Actualizar state.TODAY y state.SCENES_DIR a la fecha generada
+        state.TODAY = generatedSlug
+        state.SCENES_DIR = path.join(state.SCENES_DIR ? path.dirname(state.SCENES_DIR) : SCENES_BASE_DIR, state.TODAY)
+        if (!fs.existsSync(state.SCENES_DIR)) fs.mkdirSync(state.SCENES_DIR, { recursive: true })
+
+        // Reconstruir el prompt de Meta AI
+        const supaRes = await axios.get(
+          `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${generatedSlug}&limit=1&select=ephemeris_text,scenes`,
+          { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+        )
+        const supaData = supaRes.data
+        if (Array.isArray(supaData) && supaData.length > 0) {
+          const record = supaData[0]
+          const ephemerisText = record.ephemeris_text || ''
+
+          const metaAIPromptText =
+            `A partir de este texto:\n\n` +
+            `"${ephemerisText}"\n\n` +
+            `Genera exactamente 5 prompts en inglés para crear imágenes realistas (formato vertical 9:16). ` +
+            `Mantén consistencia visual del personaje principal en todas las escenas.\n\n` +
+            `Estructura los prompts como Scene 1:..., Scene 2:..., etc. en inglés. ` +
+            `Cada prompt debe ser descriptivo, fotorealista y cinematográfico. No incluyas explicaciones.`
+
+          await bot.sendMessage(chatId, `📣 Paso 4/4 — Enviando Prompt Maestro para Meta AI...`)
+          await bot.sendMessage(chatId, `🤖 *Prompt Maestro para Meta AI (toca para copiar):*`, { parse_mode: 'Markdown' })
+          await bot.sendMessage(chatId, `\`\`\`\n${metaAIPromptText}\n\`\`\``, { parse_mode: 'Markdown' })
+        }
+
+        await bot.sendMessage(chatId, 
+          `🤖 <b>¡Generación manual completa!</b>\n\n` +
+          `Tema: <b>Tendencia Seleccionada</b>\n` +
+          `Carpeta: <code>${escapeHTML(generatedSlug)}</code>\n\n` +
+          `Usa /escenas para ver las imágenes y /cola para ver la producción.`,
+          { parse_mode: 'HTML' }
+        )
+      if (false) {
+        log('❌', `Error en generación manual de tendencia: ${err.message}`)
+        await bot.sendMessage(chatId, `❌ Error generando tendencia: ${err.message}`)
+      }
+      return;
+    }
+
     // Confirmar ensamblaje de video
     if (data === 'confirm_ensamble') {
       await bot.editMessageReplyMarkup({ inline_keyboard: [] }, { chat_id: chatId, message_id: messageId });
@@ -126,7 +210,7 @@ module.exports = function registerCallbacks(bot) {
         oauth2.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN })
 
         // Cargar descripción corta
-        let postText = 'CodeHistory Daily - Efeméride tecnológica del día \n\n▶️ youtube.com/@CodeHistoryDaily\n🎵 tiktok.com/@codehistorydaily\n📱 facebook.com/CodeHistoryDaily\n\n#CodeHistoryDaily #ATPDev #Tecnologia'
+        let postText = 'Almaniq - Efeméride tecnológica del día \n\n▶️ youtube.com/@Almaniq\n🎵 tiktok.com/@Almaniq\n📱 facebook.com/Almaniq\n\n#Almaniq #ATPDev #Tecnologia'
         try {
           const txtPath = path.join(state.SCENES_DIR, 'post_text_' + state.TODAY + '.txt')
           if (fs.existsSync(txtPath)) postText = fs.readFileSync(txtPath, 'utf8')
@@ -186,24 +270,41 @@ module.exports = function registerCallbacks(bot) {
           results.youtube_short = '⏭️ Ya publicado'
           await bot.sendMessage(chatId, 'YouTube Short: ya publicado — omitiendo')
         } else {
-          await bot.sendMessage(chatId, '⏳ Subiendo YouTube Short (9:16)...')
-          try {
-            const youtube = google.youtube({ version: 'v3', auth: oauth2 })
-            const resYt = await youtube.videos.insert({
-              part: 'snippet,status',
-              requestBody: {
-                snippet: {
-                  title: postText.split('\n')[0].substring(0, 85) + ' #Shorts',
-                  description: postText + '\n\n#Shorts\n\nMusic by Kevin MacLeod (incompetech.com) Licensed under CC BY 3.0',
-                  tags: ['tecnologia', 'programacion', 'historia', 'shorts', 'CodeHistoryDaily']
+          await bot.sendMessage(chatId, '⏳ Subiendo YouTube Short (9:16)... (resumable upload)')
+          const maxRetries = 3;
+          for (let attempt = 1; attempt <= maxRetries; attempt++) {
+            try {
+              if (attempt > 1) await bot.sendMessage(chatId, `🔄 Reintento ${attempt}/${maxRetries}...`);
+              const youtube = google.youtube({ version: 'v3', auth: oauth2 })
+              const fileSize = fs.statSync(videoPath).size;
+              const resYt = await youtube.videos.insert({
+                part: 'snippet,status',
+                requestBody: {
+                  snippet: {
+                    title: postText.split('\n')[0].substring(0, 85) + ' #Shorts',
+                    description: postText + '\n\n#Shorts\n\nMusic by Kevin MacLeod (incompetech.com) Licensed under CC BY 3.0',
+                    tags: ['tecnologia', 'programacion', 'historia', 'shorts', 'Almaniq']
+                  },
+                  status: { privacyStatus: 'public', selfDeclaredMadeForKids: false }
                 },
-                status: { privacyStatus: 'public', selfDeclaredMadeForKids: false }
-              },
-              media: { body: fs.createReadStream(videoPath) }
-            })
-            results.youtube_short = '✅ ID ' + resYt.data.id
-            pubStatus.youtube_short = true
-          } catch (e) { results.youtube_short = '❌ ' + e.message.substring(0, 150) }
+                media: { body: fs.createReadStream(videoPath) }
+              }, {
+                timeout: 600000 // 10 mins
+              })
+              results.youtube_short = '✅ ID ' + resYt.data.id
+              pubStatus.youtube_short = true
+              break; // Éxito, salir del loop
+            } catch (e) {
+              const errMsg = e.message || String(e);
+              if (attempt < maxRetries && (errMsg.includes('ECONNRESET') || errMsg.includes('ETIMEDOUT') || errMsg.includes('socket hang up') || errMsg.includes('timeout'))) {
+                log('⚠️', `YouTube upload attempt ${attempt} failed: ${errMsg}. Retrying in 5s...`);
+                await new Promise(r => setTimeout(r, 5000));
+              } else {
+                results.youtube_short = '❌ ' + errMsg.substring(0, 150);
+                break; // Error fatal, salir del loop
+              }
+            }
+          }
           await safeSend('▶️ YouTube Short: ' + results.youtube_short)
         }
 
@@ -255,7 +356,7 @@ module.exports = function registerCallbacks(bot) {
             fs.writeFileSync(ytDescPath, seoDesc, 'utf8')
             await bot.sendMessage(chatId, '✅ Descripción SEO generada (' + seoDesc.length + ' chars)')
           } else {
-            longDesc = postText || 'CodeHistory Daily - Efeméride tecnológica'
+            longDesc = postText || 'Almaniq - Efeméride tecnológica'
           }
         }
       } catch (e) { log('⚠️', 'Error leyendo descripción: ' + e.message) }
@@ -267,25 +368,42 @@ module.exports = function registerCallbacks(bot) {
 
         // YouTube Video 16:9
         if (state.cancelRequested) throw new Error('🛑 Proceso cancelado por el usuario.');
-        await bot.sendMessage(chatId, '⏳ Subiendo a YouTube Video (16:9)...')
+        await bot.sendMessage(chatId, '⏳ Subiendo a YouTube Video (16:9)... (resumable upload)')
         let ytRes = ''
-        try {
-          const youtube = google.youtube({ version: 'v3', auth: oauth2 })
-          const titleBase = longDesc.split('\n')[0].substring(0, 90)
-          const resYt = await youtube.videos.insert({
-            part: 'snippet,status',
-            requestBody: {
-              snippet: {
-                title: titleBase,
-                description: longDesc,
-                tags: ['tecnologia', 'programacion', 'historia', 'CodeHistoryDaily', 'efemeride', 'HistoriaTech']
+        const maxRetriesYt = 3;
+        for (let attempt = 1; attempt <= maxRetriesYt; attempt++) {
+          try {
+            if (attempt > 1) await bot.sendMessage(chatId, `🔄 Reintento YouTube ${attempt}/${maxRetriesYt}...`);
+            const youtube = google.youtube({ version: 'v3', auth: oauth2 })
+            const titleBase = longDesc.split('\n')[0].substring(0, 90)
+            const fileSize = fs.statSync(horizPath).size;
+            const resYt = await youtube.videos.insert({
+              part: 'snippet,status',
+              requestBody: {
+                snippet: {
+                  title: titleBase,
+                  description: longDesc,
+                  tags: ['tecnologia', 'programacion', 'historia', 'Almaniq', 'efemeride', 'HistoriaTech']
+                },
+                status: { privacyStatus: 'public', selfDeclaredMadeForKids: false }
               },
-              status: { privacyStatus: 'public', selfDeclaredMadeForKids: false }
-            },
-            media: { body: fs.createReadStream(horizPath) }
-          })
-          ytRes = '▶️ YouTube: ✅ ID ' + resYt.data.id
-        } catch (e) { ytRes = '▶️ YouTube: ❌ ' + e.message.substring(0, 150) }
+              media: { body: fs.createReadStream(horizPath) }
+            }, {
+              timeout: 600000 // 10 mins
+            })
+            ytRes = '▶️ YouTube: ✅ ID ' + resYt.data.id
+            break;
+          } catch (e) {
+            const errMsg = e.message || String(e);
+            if (attempt < maxRetriesYt && (errMsg.includes('ECONNRESET') || errMsg.includes('ETIMEDOUT') || errMsg.includes('socket hang up') || errMsg.includes('timeout'))) {
+              log('⚠️', `YouTube 16:9 upload attempt ${attempt} failed: ${errMsg}. Retrying in 5s...`);
+              await new Promise(r => setTimeout(r, 5000));
+            } else {
+              ytRes = '▶️ YouTube: ❌ ' + errMsg.substring(0, 150);
+              break; // Error fatal, salir del loop
+            }
+          }
+        }
         await safeSend(ytRes)
 
         // Facebook Video 16:9
@@ -687,83 +805,10 @@ module.exports = function registerCallbacks(bot) {
     }
   })
 
-  // ── Cola de descargas secuenciales (1 a 1) ──────────────────────────
-  async function processDownloadQueue() {
-    if (state.isDownloading || state.downloadQueue.length === 0) return
-    state.isDownloading = true
 
-    while (state.downloadQueue.length > 0) {
-      if (state.cancelRequested) {
-        log('🛑', 'Descarga cancelada')
-        await bot.sendMessage(CHAT_ID, '🛑 Descarga cancelada. ' + state.receivedScenes.length + ' clips guardados.')
-        state.cancelRequested = false; state.isDownloading = false; return
-      }
-      const { fileId, clipNum, filename, filePath } = state.downloadQueue.shift()
-      let success = false
-
-      // Intentar hasta 3 veces
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-          log('📥', `Descargando clip #${clipNum} (intento ${attempt}/3)...`)
-          const fileUrl = await bot.getFileLink(fileId)
-          const resp = await axios.get(fileUrl, { responseType: 'arraybuffer', timeout: 60000 })
-          fs.writeFileSync(filePath, resp.data)
-          state.receivedScenes.push(filePath)
-          const sizekB = Math.round(resp.data.byteLength / 1024)
-          log('✅', `Clip #${clipNum} guardado: ${filename} (${sizekB} KB)`)
-
-          const pendientes = state.totalScenes > 0 ? state.totalScenes - clipNum : '?'
-          await bot.sendMessage(CHAT_ID,
-            `✅ *Clip #${clipNum} guardado* → \`${filename}\` (${sizekB} KB)\n` +
-            (state.totalScenes > 0
-              ? (clipNum >= state.totalScenes
-                ? `🎬 ¡Eso es todo! Escribe *listo* para armar el video final.`
-                : `📬 Faltan *${pendientes}* clip(s) más.`)
-              : `📬 Sigue enviando. Cuando termines escribe *listo*.`),
-            { parse_mode: 'Markdown' }
-          )
-          success = true
-          break
-        } catch (err) {
-          log('⚠️', `Intento ${attempt} fallido para clip #${clipNum}: ${err.message}`)
-          if (attempt < 3) await new Promise(r => setTimeout(r, 3000))
-        }
-      }
-
-      if (!success) {
-        log('❌', `Clip #${clipNum} falló 3 veces, omitido.`)
-        state.failedClips.push(clipNum) // 📌 Registrar para el reporte final
-        await bot.sendMessage(CHAT_ID,
-          `⚠️ Clip #${clipNum} falló 3 veces. Lo anoto para avisarte al final.`,
-          { parse_mode: 'Markdown' }
-        )
-      }
-
-      await new Promise(r => setTimeout(r, 500))
-    }
-
-    state.isDownloading = false
-
-    // 📌 Reporte final cuando la cola se vacía
-    if (state.failedClips.length > 0) {
-      await bot.sendMessage(CHAT_ID,
-        `⚠️ *Descarga terminada con ${state.failedClips.length} error(es)*\n\n` +
-        `Los siguientes clips no se pudieron bajar. Por favor reenvíamelos de nuevo:\n\n` +
-        state.failedClips.map(n => `• Video #${n}`).join('\n') +
-        `\n\n💡 Envíamelos uno por uno y el bot los agregará automáticamente al lote.`,
-        { parse_mode: 'Markdown' }
-      )
-    } else if (state.downloadQueue.length === 0 && state.receivedScenes.length > 0) {
-      await bot.sendMessage(CHAT_ID,
-        `✅ *¡Todos los ${state.receivedScenes.length} clips descargados correctamente!*\n` +
-        `Escribe *listo* para ensamblar el video final.`,
-        { parse_mode: 'Markdown' }
-      )
-    }
-
-  } // ── fin processDownloadQueue
 
   // ── Enviar escenas desde Supabase ─────────────────────────────────────────────
+  bot.enviarEscenasDeHoy = enviarEscenasDeHoy;
   async function enviarEscenasDeHoy(specificDate = null) {
     if (!SUPABASE_URL || !SUPABASE_KEY) {
       await bot.sendMessage(CHAT_ID, '⚠️ Supabase no está configurado. No puedo leer las escenas del día.')
@@ -771,14 +816,14 @@ module.exports = function registerCallbacks(bot) {
     }
 
     try {
-      let queryUrl = `${SUPABASE_URL}/rest/v1/daily_content?order=date.desc&limit=1`
+      let queryUrl = `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${state.TODAY}&limit=1`
 
       if (specificDate) {
         await bot.sendMessage(CHAT_ID, `🔍 Buscando escenas para la fecha *${specificDate}*...`, { parse_mode: 'Markdown' })
         queryUrl = `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${specificDate}&limit=1`
         state.TODAY = specificDate // Actualizamos el estado para que los videos se guarden con esta fecha
       } else {
-        await bot.sendMessage(CHAT_ID, `🔍 Buscando la efeméride *más reciente* generada...`, { parse_mode: 'Markdown' })
+        await bot.sendMessage(CHAT_ID, `🔍 Buscando escenas del post activo *${state.TODAY}*...`, { parse_mode: 'Markdown' })
       }
 
       const res = await axios.get(queryUrl, {

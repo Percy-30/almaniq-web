@@ -1,27 +1,22 @@
-# 💻 Code History Day
+# 🚀 Almaniq - Automated Content Pipeline & Trend Engine
 
-Una aplicación web que muestra cada día una efeméride histórica relacionada con programación, desarrollo de software y tecnología. Con una interfaz terminal retro y un sistema de generación automática de contenido usando IA.
+Una plataforma y pipeline automatizado que rastrea tendencias virales (Google Trends, NewsAPI) y efemérides históricas de tecnología, realiza una curaduría editorial mediante IA (Groq/Llama 3) y genera contenido multimedia listo para publicar en redes sociales (TikTok, YouTube Shorts, Facebook).
 
-![Code History Day](https://img.shields.io/badge/Next.js-15.2.4-black?style=for-the-badge&logo=next.js)
+![Almaniq](https://img.shields.io/badge/Next.js-15.2.6-black?style=for-the-badge&logo=next.js)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue?style=for-the-badge&logo=typescript)
-![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-3.4.17-38B2AC?style=for-the-badge&logo=tailwind-css)
+![Groq AI](https://img.shields.io/badge/Groq-Llama%203.3-orange?style=for-the-badge)
 ![Supabase](https://img.shields.io/badge/Supabase-Database-green?style=for-the-badge&logo=supabase)
 
 ![](./flow.png)
 
-## ▶️ Tutorial en vídeo
+## 🎯 Características Principales
 
-<a href="https://youtu.be/BWIhNQ-DvqY"><img src="http://i3.ytimg.com/vi/BWIhNQ-DvqY/maxresdefault.jpg" style="height: 70%; width:70%;"/></a>
-
-## 🎯 Características
-
-- **🗓️ Efemérides Diarias**: Cada día una nueva efeméride histórica sobre programación
-- **🖥️ Interfaz Terminal Retro**: Experiencia inmersiva con efectos de terminal clásico
-- **📱 Responsive**: Adaptado para escritorio y dispositivos móviles
-- **🤖 Generación Automática**: Contenido generado diariamente usando OpenAI
-- **📊 Base de Datos**: Almacenamiento persistente en Supabase
-- **🔗 Compartir en X**: Funcionalidad integrada para compartir efemérides
-- **🌙 Tema Oscuro**: Diseño elegante con efectos de glow y animaciones
+- **📈 Trend Scout Automático**: Extracción diaria de tendencias (Google Trends, NewsAPI, RSS)
+- **🧠 Curaduría con IA (Groq)**: Evaluación de seguridad, ángulo editorial y puntuación de originalidad
+- **🗓️ Efemérides de Respaldo**: Generación automática de hechos históricos de tecnología cuando no hay tendencias virales
+- **🤖 Bot de Telegram Integrado**: Control total de producción y publicación desde Telegram
+- **🎬 Automatización de Video/Audio**: Integración con FFmpeg, EdgeTTS y avisos de disclosure de IA
+- **📊 Base de Datos Persistente**: Control de huella digital en Supabase para evitar contenido duplicado
 
 ## 🚀 Tecnologías Utilizadas
 

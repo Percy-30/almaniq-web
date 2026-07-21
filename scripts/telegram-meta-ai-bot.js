@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Bot de Telegram - Asistente de Meta AI para CodeHistory Daily
+ * Bot de Telegram - Asistente de Meta AI para Almaniq
  * Arquitectura 100% Modular y Profesional
  */
 
@@ -12,6 +12,8 @@ const { log } = require('./bot/safe-action');
 // 2. Dependencias Externas
 const TelegramBotLib = require('node-telegram-bot-api');
 const TelegramBot = TelegramBotLib.default || TelegramBotLib;
+const cron = require('node-cron');
+const trendScout = require('./bot/services/trend-scout');
 
 // 3. Importar Handlers Modulares
 const registerCommands = require('./bot/handlers/commands');
@@ -34,7 +36,7 @@ process.on('unhandledRejection', (reason) => {
 
 // Inicializacion del Bot
 function initBot() {
-  log('+', 'Iniciando CodeHistory Daily Bot (MODULAR)...');
+  log('+', 'Iniciando Almaniq Bot (MODULAR)...');
   const bot = new TelegramBot(BOT_TOKEN, { 
     polling: true
   });
@@ -55,14 +57,29 @@ function initBot() {
 
   // Mensaje de bienvenida on boot
   bot.sendMessage(CHAT_ID, 
-    'Bot CodeHistory Daily Reiniciado (Arquitectura Modular)\n\n' +
+    'Bot Almaniq Reiniciado (Arquitectura Modular)\n\n' +
     'Modulos activos:\n' +
     '- Comandos (/start)\n' +
     '- Gestor de Media\n' +
-    '- Callbacks y Publicacion\n\n' +
+    '- Callbacks y Publicacion\n' +
+    '- ⏰ Auto-Scout cada 3 horas\n\n' +
     'Sistema 100% profesional.',
     { parse_mode: 'Markdown' }
   ).catch(err => log('x', 'No pude enviar bienvenida: ' + err.message));
+
+  // Iniciar Cron para Auto-Scout
+  log('+', 'Configurando CRON para Auto-Scout de tendencias cada 3 horas...');
+  cron.schedule('0 */3 * * *', async () => {
+    try {
+      log('+', 'Ejecutando Auto-Scout programado...');
+      const newCount = await trendScout.runScout();
+      if (newCount > 0) {
+        bot.sendMessage(CHAT_ID, `⏰ *Auto-Scout Automático:*\nSe procesaron *${newCount}* nuevas tendencias virales.\n\nEscribe /tendencias_hoy para verlas.`, { parse_mode: 'Markdown' });
+      }
+    } catch(err) {
+      log('x', 'Error en Auto-Scout programado: ' + err.message);
+    }
+  });
 
   log('+', 'Bot conectado y escuchando comandos.');
 }

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseServer } from '@/lib/supabase-server'
 import { generateDailyContent, generateMissingEphemeris } from '@/lib/groq'
 import { getPollinationsImageUrl } from '@/lib/pollinations'
-import { upsertDailyContent, updateDailyContent, getTodayDate } from '@/lib/daily-content'
+import { upsertDailyContent, updateDailyContent, getTodayDate, createDailyContent } from '@/lib/daily-content'
 import { getOrCreateDriveFolder, uploadFileToDrive } from '@/lib/google'
 import type { Scene } from '@/lib/daily-content'
 import { headers } from 'next/headers'
@@ -52,75 +52,147 @@ export async function POST(request: NextRequest) {
   console.log(`🚀 Iniciando generación de contenido para: ${today}`)
 
   try {
-    // 1. Marcar como "generando" en Supabase (o crear el registro)
-    // 2. Obtener la efeméride del día desde la tabla existente
-    let { data: ephemerisData, error: ephemerisError } = await supabaseServer
-      .from('ephemerides')
-      .select('*')
-      .eq('display_date', today)
-      .single()
+    const body = await request.json().catch(() => ({}))
+    let topicText = '';
+    let historicalDateStr = '';
+    let rawEventText = '';
+    let postType: 'trend' | 'ephemeris' = 'ephemeris';
+    let slugTopic = '';
 
-    if (ephemerisError || !ephemerisData) {
-      console.log('⚠️ No se encontró efeméride pre-cargada para hoy. Generando automáticamente con Groq AI...')
-      try {
-        const generatedEphem = await generateMissingEphemeris(today)
-        const dateObj = new Date(`${today}T12:00:00`)
-        
-        const newEphemeris = {
-          day: dateObj.getDate(),
-          month: dateObj.getMonth() + 1,
-          year: dateObj.getFullYear(),
-          event: generatedEphem.event,
-          display_date: today,
-          historical_day: dateObj.getDate(),
-          historical_month: dateObj.getMonth() + 1,
-          historical_year: generatedEphem.historical_year
-        }
+    // 1. Si se solicita una tendencia específica
+    if (body.trend_id) {
+      const { data: trendCuration, error: trendErr } = await supabaseServer
+        .from('trend_curation')
+        .select('*, trends(*)')
+        .eq('trend_id', body.trend_id)
+        .maybeSingle();
 
-        // Insertar en Supabase para el futuro
-        const { data: insertedData, error: insertError } = await supabaseServer
-          .from('ephemerides')
-          .insert([newEphemeris])
-          .select()
-          .single()
+      if (trendErr || !trendCuration || !trendCuration.trends) {
+        return NextResponse.json({ error: 'Trend not found or not curated' }, { status: 404 })
+      }
 
-        if (insertError) {
-          console.error('❌ Error guardando la nueva efeméride en DB:', insertError)
-          throw insertError
-        }
+      console.log('🌟 Generación manual de tendencia seleccionada:', trendCuration.trends.topic);
+      rawEventText = trendCuration.trends.topic;
+      topicText = `Tendencia actual: ${trendCuration.trends.topic}. Ángulo editorial: ${trendCuration.editorial_angle}`;
+      
+      const dateObj = new Date(`${today}T12:00:00`);
+      const monthNames = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+      historicalDateStr = `${dateObj.getDate()} de ${monthNames[dateObj.getMonth()]} de ${dateObj.getFullYear()}`;
+      
+      // Marcar como publicado
+      await supabaseServer.from('trends').update({ status: 'published' }).eq('id', trendCuration.trend_id);
+      postType = 'trend';
+    } else {
+      // 2. Comportamiento automático clásico (con o sin tendencias ganadoras)
+      const { count: postsTodayCount } = await supabaseServer
+        .from('daily_content')
+        .select('*', { count: 'exact', head: true })
+        .like('date', `${today}_%`);
 
-        ephemerisData = insertedData
-        console.log(`✅ Efeméride automática guardada exitosamente: ${generatedEphem.historical_year} - ${generatedEphem.event.substring(0, 50)}...`)
-      } catch (err) {
-        console.error('❌ Falló la generación automática de la efeméride:', err)
-        return NextResponse.json(
-          { error: 'No ephemeris found for today and auto-generation failed', date: today },
-          { status: 404 }
-        )
+      const forceEphemeris = postsTodayCount === 0;
+
+      let topTrendCuration = null;
+      if (!forceEphemeris) {
+        const { data } = await supabaseServer
+          .from('trend_curation')
+          .select('*, trends(*)')
+          .eq('safety_flag', false)
+          .order('originality_score', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        topTrendCuration = data;
+      }
+
+      if (topTrendCuration && topTrendCuration.trends && topTrendCuration.trends.status === 'approved') {
+          console.log('🌟 Tendencia ganadora encontrada:', topTrendCuration.trends.topic);
+          rawEventText = topTrendCuration.trends.topic;
+          topicText = `Tendencia actual: ${topTrendCuration.trends.topic}. Ángulo editorial: ${topTrendCuration.editorial_angle}`;
+          
+          const dateObj = new Date(`${today}T12:00:00`);
+          const monthNames = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+          historicalDateStr = `${dateObj.getDate()} de ${monthNames[dateObj.getMonth()]} de ${dateObj.getFullYear()}`;
+          
+          // Marcar como publicado
+          await supabaseServer.from('trends').update({ status: 'published' }).eq('id', topTrendCuration.trend_id);
+          postType = 'trend';
+      } else {
+          if (forceEphemeris) {
+            console.log('📖 Es el primer post del día. Forzando efeméride histórica obligatoria...');
+          } else {
+            console.log('⚠️ No hay tendencias aprobadas. Usando efeméride como respaldo...');
+          }
+          
+          // Usar lógica original de efeméride
+          let { data: ephemerisData, error: ephemerisError } = await supabaseServer
+            .from('ephemerides')
+            .select('*')
+            .eq('display_date', today)
+            .single()
+
+          if (ephemerisError || !ephemerisData) {
+            console.log('⚠️ No se encontró efeméride pre-cargada para hoy. Generando automáticamente con Groq AI...')
+            const generatedEphem = await generateMissingEphemeris(today)
+            const dateObj = new Date(`${today}T12:00:00`)
+            
+            const newEphemeris = {
+              day: dateObj.getDate(),
+              month: dateObj.getMonth() + 1,
+              year: dateObj.getFullYear(),
+              event: generatedEphem.event,
+              display_date: today,
+              historical_day: dateObj.getDate(),
+              historical_month: dateObj.getMonth() + 1,
+              historical_year: generatedEphem.historical_year
+            }
+
+            const { data: insertedData, error: insertError } = await supabaseServer
+              .from('ephemerides')
+              .insert([newEphemeris])
+              .select()
+              .single()
+
+            if (insertError) throw insertError;
+            ephemerisData = insertedData
+          }
+
+          rawEventText = ephemerisData.event as string
+          const historicalDay   = ephemerisData.historical_day   as number || ephemerisData.day   as number
+          const historicalMonth = ephemerisData.historical_month as number || ephemerisData.month as number  
+          const historicalYear  = ephemerisData.historical_year  as number || ephemerisData.year  as number
+          const monthNames = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre']
+          historicalDateStr = `${historicalDay} de ${monthNames[historicalMonth - 1]} de ${historicalYear}`
+          
+          topicText = `El ${historicalDateStr}, ${rawEventText.charAt(0).toLowerCase()}${rawEventText.slice(1)}`
       }
     }
 
-    const ephemerisText = ephemerisData.event as string
-    
-    // Construir texto enriquecido con la fecha histórica real del evento
-    const historicalDay   = ephemerisData.historical_day   as number || ephemerisData.day   as number
-    const historicalMonth = ephemerisData.historical_month as number || ephemerisData.month as number  
-    const historicalYear  = ephemerisData.historical_year  as number || ephemerisData.year  as number
-    const monthNames = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre']
-    const historicalDateStr = `${historicalDay} de ${monthNames[historicalMonth - 1]} de ${historicalYear}`
-    // Texto enriquecido: incluye la fecha histórica real para que Groq la use correctamente
-    const ephemerisTextWithDate = `El ${historicalDateStr}, ${ephemerisText.charAt(0).toLowerCase()}${ephemerisText.slice(1)}`
-    console.log(`📅 Fecha histórica: ${historicalDateStr}`)
-    console.log(`📖 Efeméride con fecha: ${ephemerisTextWithDate.substring(0, 100)}...`)
+    // Normalizar el texto para hacer un slug limpio y descriptivo
+    if (rawEventText) {
+      slugTopic = rawEventText
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "") // Eliminar acentos
+        .replace(/[^a-z0-9]+/g, '-') // Reemplazar caracteres no alfanuméricos por guiones
+        .replace(/(^-|-$)/g, '') // Quitar guiones iniciales/finales
+        .substring(0, 20); // Máximo 20 caracteres
+    }
 
-    await upsertDailyContent(today, {
-      ephemeris_text: ephemerisText,
+    console.log(`📅 Fecha a usar: ${historicalDateStr}`)
+    console.log(`📖 Tema (Tendencia/Efeméride): ${topicText.substring(0, 100)}...`)
+
+    // Crear slug único para este post usando el timestamp y un extracto del tema
+    const uniqueSlug = `${today}_${slugTopic || 'post'}_${Date.now().toString().slice(-3)}`;
+
+    const savedInitial = await createDailyContent({
+      date: uniqueSlug,
+      ephemeris_text: rawEventText,
       status: 'generando',
     })
+    const contentId = savedInitial.id;
 
     // 3. Generar guion + prompts con Groq — usar texto con fecha histórica real
-    console.log('🤖 Generando guion con Groq...')
-    const generated = await generateDailyContent(ephemerisTextWithDate)
+    console.log(`🤖 Generando guion con Groq en modo: ${postType}...`)
+    const generated = await generateDailyContent(topicText, postType)
     console.log(`✅ Guion generado: ${generated.scenes.length} escenas`)
 
     // 4. Generar URLs de imágenes con Pollinations para cada fotograma (DESACTIVADO TEMPORALMENTE)
@@ -148,8 +220,7 @@ export async function POST(request: NextRequest) {
 
     // === NUEVO: Guardar primero en Supabase para evitar pérdida por timeout de Drive ===
     console.log('💾 Guardando escenas en Supabase preventivamente...')
-    const saved = await upsertDailyContent(today, {
-      ephemeris_text: ephemerisText,
+    const saved = await updateDailyContent(contentId, {
       video_script: generated.video_script,
       scenes: scenesWithImages,
       status: 'imagenes_listas'
@@ -162,8 +233,8 @@ export async function POST(request: NextRequest) {
 
     if (rootDriveFolderId) {
       try {
-        console.log(`[Drive] Creando carpeta para ${today}...`)
-        const createdDriveFolderId = await getOrCreateDriveFolder(today, rootDriveFolderId)
+        console.log(`[Drive] Creando carpeta para ${uniqueSlug}...`)
+        const createdDriveFolderId = await getOrCreateDriveFolder(uniqueSlug, rootDriveFolderId)
         if (!createdDriveFolderId) {
           throw new Error('Google Drive no devolvio el ID de la carpeta del dia')
         }
@@ -186,7 +257,7 @@ export async function POST(request: NextRequest) {
         console.log(`📅 Fecha histórica (DB): "${fechaExplicita}" | Fecha actual: ${formattedDate}`)
         
         // Usar el prompt ultra detallado generado por Groq para la portada (o un fallback si falta)
-        const coverBgPrompt = generated.copilot_cover_prompt || `A 90s retro futuristic tech landscape, glowing neon globe, vintage computer, representing: ${ephemerisText}. Highly detailed, cyberpunk style, empty dark space in the center for text overlay, 16:9`
+        const coverBgPrompt = generated.copilot_cover_prompt || `A 90s retro futuristic tech landscape, glowing neon globe, vintage computer, representing: ${rawEventText}. Highly detailed, cyberpunk style, empty dark space in the center for text overlay, 16:9`
         
         // Generar fondo para la portada con Pollinations (Flux es sorprendentemente bueno con texto)
         const bgUrl = getPollinationsImageUrl(coverBgPrompt, { width: 1200, height: 630, seed: baseSeed, model: 'flux' })
@@ -197,7 +268,7 @@ export async function POST(request: NextRequest) {
         ogUrl.searchParams.set('date', formattedDate)          // Fecha actual (pie de imagen)
         ogUrl.searchParams.set('ephemerisDate', fechaExplicita) // Fecha histórica REAL del evento
         ogUrl.searchParams.set('ephemerisTitle', truncateAtWord(ephemerisTitleMatch, 100))
-        ogUrl.searchParams.set('ephemerisDesc', truncateAtWord(ephemerisText, 160) + '...')
+        ogUrl.searchParams.set('ephemerisDesc', truncateAtWord(rawEventText, 160) + '...')
         ogUrl.searchParams.set('bg_url', bgUrl)
 
         console.log(`[Drive] Obteniendo portada final de: ${ogUrl.toString()}`)
@@ -283,12 +354,12 @@ export async function POST(request: NextRequest) {
           // fechaExplicita es siempre historicalDateStr (ej: "13 de julio de 2001") — fuente de verdad
           const fechaHist  = fechaExplicita  // fecha histórica REAL del evento (nunca la fecha actual)
           const tituloMain = copilotVars.titulo_principal || truncateAtWord(ephemerisTitleMatch, 120)
-          const subtit     = copilotVars.subtitulo        || truncateAtWord(ephemerisText, 200)
+          const subtit     = copilotVars.subtitulo        || truncateAtWord(rawEventText, 200)
           const elemVisual = copilotVars.elemento_visual  || truncateAtWord(ephemerisTitleMatch, 100)
 
           const fullCopilotPrompt = `Diseño tecnológico futurista estilo cyberpunk premium, miniatura profesional de YouTube, formato panorámico 16:9.
 
-MANTENER SIEMPRE LA MISMA IDENTIDAD VISUAL DE LA MARCA "CodeHistory Daily".
+MANTENER SIEMPRE LA MISMA IDENTIDAD VISUAL DE LA MARCA "Almaniq".
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 CABECERA FIJA
@@ -297,7 +368,7 @@ En la parte superior una terminal futurista mostrando:
 user@atpdev:~$ ./code-history --day
 
 Debajo un gran título principal:
-CodeHistory Daily
+Almaniq
 
 Subtítulo:
 Descubre la historia de la programación día a día
@@ -379,7 +450,7 @@ REGLAS OBLIGATORIAS
 - No agregar textos aleatorios ni inventar fechas.
 - No agregar marcas de agua ni logotipos inventados.
 - No deformar letras ni cortar palabras.
-- Mantener siempre la misma identidad visual de CodeHistory Daily.
+- Mantener siempre la misma identidad visual de Almaniq.
 - Calidad profesional cinematográfica.
 - Estética consistente entre todas las publicaciones.
 - Sin espacios vacíos.
@@ -490,11 +561,11 @@ Empezamos con el FOTOGRAMA 1`;
       })
     }
 
-    console.log(`✅ Proceso completado exitosamente para el día: ${today}`)
+    console.log(`✅ Proceso completado exitosamente para el día: ${saved.date}`)
 
     return NextResponse.json({
       success: true,
-      date: today,
+      date: saved.date,
       id: saved.id,
       scenes_count: scenesWithImages.length,
       status: 'imagenes_listas',
@@ -506,7 +577,7 @@ Empezamos con el FOTOGRAMA 1`;
     try {
       // Como esto es un error genérico, actualizar solo si ya existe la fila
       const { supabaseServer } = await import('@/lib/supabase-server')
-      await supabaseServer.from('daily_content').update({ status: 'generando' }).eq('date', today)
+      await supabaseServer.from('daily_content').update({ status: 'generando' }).eq('id', contentId)
     } catch {}
 
     return NextResponse.json(

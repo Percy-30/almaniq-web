@@ -36,38 +36,56 @@ export interface GeneratedContent {
 
 /**
  * Genera el guion de video completo, prompts de imagen y prompts de animación
- * para una efeméride del día usando Groq (Llama).
+ * para una noticia viral o efeméride usando Groq (Llama).
  */
-export async function generateDailyContent(ephemerisText: string): Promise<GeneratedContent> {
-  // Extraer TODAS las fechas de la efeméride — usar la PRIMERA que aparece
-  const allDates = [...ephemerisText.matchAll(/(\d{1,2}\s+de\s+\w+\s+de\s+\d{4})/gi)]
-  const fechaExplicita = allDates.length > 0 ? allDates[0][1] : ''
-  // Si hay múltiples fechas, mostrarlas todas para que Groq sepa cuál es la principal
-  const todasFechas = allDates.map(m => m[1]).join(', ')
-
-  const prompt = `Eres guionista y director de arte de un canal de curiosidades tecnológicas para TikTok/YouTube Shorts llamado "Code History Daily", que publica una efeméride de programación/tecnología cada día.
-
-Efeméride de hoy:
-"${ephemerisText}"
-${fechaExplicita ? `
+export async function generateDailyContent(topicText: string, type: 'trend' | 'ephemeris'): Promise<GeneratedContent> {
+  let dateInstructions = '';
+  let contentIdentity = '';
+  
+  if (type === 'ephemeris') {
+    const allDates = [...topicText.matchAll(/(\d{1,2}\s+de\s+\w+\s+de\s+\d{4})/gi)]
+    const fechaExplicita = allDates.length > 0 ? allDates[0][1] : ''
+    const todasFechas = allDates.map(m => m[1]).join(', ')
+    
+    contentIdentity = 'Eres guionista y director de arte de un canal de curiosidades, historia mundial y eventos fascinantes para TikTok/YouTube Shorts llamado "Almaniq". Tu objetivo es contar un acontecimiento histórico impactante como si fuera una película de suspenso o un documental atrapante.';
+    
+    if (fechaExplicita) {
+      dateInstructions = `
 ⚠️ INSTRUCCIÓN CRÍTICA SOBRE FECHAS:
 La efeméride menciona estas fechas: ${todasFechas}
 La fecha PRINCIPAL del evento es: "${fechaExplicita}" (la PRIMERA fecha mencionada)
 DEBES usar "${fechaExplicita}" en el social_media_post y en copilot_cover_prompt.
-Si la efeméride menciona múltiples eventos con distintas fechas, el evento PRINCIPAL es el que ocurrió el ${fechaExplicita}.
+Si la historia menciona múltiples eventos con distintas fechas, el evento PRINCIPAL es el que ocurrió el ${fechaExplicita}.
 NO uses ninguna otra fecha del texto. NO uses la fecha de hoy.
-` : ''}
+`;
+    }
+  } else {
+    // Es una tendencia o noticia actual
+    contentIdentity = 'Eres un periodista viral y creador de contenido dinámico para un canal de curiosidades y tendencias de última hora llamado "Almaniq". Tu objetivo es contar una noticia actual o tendencia global de forma urgente, interesante y con un ritmo rápido para retener la atención.';
+    dateInstructions = `
+⚠️ INSTRUCCIÓN CRÍTICA:
+Esto es una NOTICIA ACTUAL o TENDENCIA. No es un evento del pasado remoto.
+En el "copilot_cover_prompt", para el campo 'fecha_historica' pon la palabra "ÚLTIMA HORA" o "TENDENCIA".
+En el social_media_post NO inventes una fecha histórica. Escribe "🚨 TENDENCIA ACTUAL".
+`;
+  }
+
+  const prompt = `${contentIdentity}
+
+Tema de hoy:
+"${topicText}"
+${dateInstructions}
 Genera la siguiente estructura EXACTA en JSON (sin texto adicional fuera del JSON):
 
 {
   "video_script": {
     "format": "9:16",
     "duration_seconds": 125,
-    "tone": "descripción del tono general (nostálgico, educativo, cálido)"
+    "tone": "descripción del tono general (misterioso, urgente, documental, etc)"
   },
-  "character_anchor": "Descripción muy detallada del personaje principal y el entorno principal (ej: Hombre de 30 años con bata blanca, gafas redondas, en un laboratorio de los años 80 iluminado con luz de neón). ESTO ES CRUCIAL PARA LA COHERENCIA VISUAL.",
-  "copilot_cover_prompt": "Rellena SOLO las cuatro partes variables de la plantilla maestra de portada. CRÍTICO: la 'fecha_historica' debe ser la fecha del evento histórico de la efeméride (el año en que ocurrió, NO el año actual). Devuelve un JSON dentro de este campo con esta forma exacta: { fecha_historica: '[DÍA] de [MES] de [AÑO_HISTORICO]', titulo_principal: '[TÍTULO CORTO DE LA EFEMÉRIDE, máx 70 caracteres]', subtitulo: '[DESCRIPCIÓN BREVE DEL IMPACTO, máx 120 caracteres]', elemento_visual: '[PERSONA, INVENTO, EMPRESA, SOFTWARE o TECNOLOGÍA representativa de la efeméride]' }. EJEMPLO: si la efeméride es del 13 de julio de 2001, fecha_historica debe ser '13 de julio de 2001'. NUNCA pongas el año actual. Usa comillas simples dentro del JSON para evitar conflictos.",
-  "social_media_post": "Actúa como Director de Contenido de CodeHistory Daily, una marca especializada en historia de la tecnología. Tu misión es crear una publicación profesional, formal y atractiva. IMPORTANTE: La efeméride ocurrió exactamente en la fecha proporcionada al inicio del prompt y úsala textualmente, NO inventes ni cambies la fecha (ej: 13 de julio de 2001). ESTRUCTURA OBLIGATORIA EXACTA (sin añadir texto extra): 1) Empieza con '🚀 CodeHistory Daily | Efeméride Tecnológica del Día\\n\\n📅 [FECHA HISTÓRICA]'. 2) [TEXTO PRINCIPAL — 2 o 3 párrafos explicando el evento con gancho]. 3) '🔍 ¿Por qué es importante hoy?\\n[REFLEXIÓN — 2-3 frases conectando con el presente]'. 4) '🌍 Más historias tecnológicas:\\nhttps://code-history-day-web-alpha.vercel.app\\n\\n📺 YouTube:\\nhttps://youtube.com/@CodeHistoryDaily\\n\\n🎵 TikTok:\\nhttps://tiktok.com/@codehistorydaily\\n\\n📘 Facebook:\\nhttps://facebook.com/CodeHistoryDaily'. 5) '💬 [PREGUNTA PARA LA COMUNIDAD]'. 6) [15 HASHTAGS RELEVANTES — incluye #CodeHistoryDaily #HistoriaDelCódigo #ATPDev #Programacion #Tecnologia #Historia].",
+  "character_anchor": "Descripción muy detallada del personaje principal o el entorno principal (ej: Un periodista de investigación en una redacción oscura iluminada por monitores, o un entorno cinemático relevante a la noticia). ESTO ES CRUCIAL PARA LA COHERENCIA VISUAL.",
+  "copilot_cover_prompt": "Rellena SOLO las cuatro partes variables de la plantilla maestra de portada. CRÍTICO: devuelve un JSON dentro de este campo con esta forma exacta: { fecha_historica: '[FECHA_O_TENDENCIA]', titulo_principal: '[TÍTULO CORTO Y VIRAL, máx 70 caracteres]', subtitulo: '[DESCRIPCIÓN BREVE DEL IMPACTO, máx 120 caracteres]', elemento_visual: '[PERSONA, LUGAR, OBJETO O SUCESO representativo]' }. Usa comillas simples dentro del JSON para evitar conflictos.",
+  "social_media_post": "Actúa como Director de Contenido de Almaniq. Crea una publicación magnética y atractiva. ESTRUCTURA OBLIGATORIA EXACTA (sin añadir texto extra): 1) Empieza con '🚀 Almaniq | La historia detrás de lo que todos hablan\\n\\n📅 [FECHA O TENDENCIA]'. 2) [TEXTO PRINCIPAL — 2 o 3 párrafos explicando el evento con gancho viral]. 3) '🔍 El impacto real:\\n[REFLEXIÓN — 2-3 frases de análisis]'. 4) '🌍 Más historias fascinantes en Almaniq:\\n\\n📺 YouTube:\\nhttps://youtube.com/@Almaniq\\n\\n🎵 TikTok:\\nhttps://tiktok.com/@almaniq\\n\\n📘 Facebook:\\nhttps://facebook.com/Almaniq'. 5) '💬 [PREGUNTA CONTROVERSIAL O INTELIGENTE PARA LA COMUNIDAD]'. 6) [15 HASHTAGS RELEVANTES al tema específico — incluye siempre #Almaniq #Curiosidades #Historia #Tendencia].",
   "scenes": [
     {
       "time_range": "0:00-0:25",
@@ -78,10 +96,10 @@ Genera la siguiente estructura EXACTA en JSON (sin texto adicional fuera del JSO
           "frame_prompt": "prompt específico para el fotograma 1 (0-5s). DEBE incluir siempre al 'character_anchor' haciendo una acción específica. Formato vertical 9:16. Sin texto.",
           "animation_prompt": "prompt de movimiento para animar en Kling/Meta AI (movimiento de cámara, gestos suaves)"
         },
-        ... (DEBES generar exactamente 5 objetos en 'frames' para cada escena)
+        // ... DEBES generar exactamente 5 objetos en 'frames' para cada escena
       ]
-    },
-    ... (DEBES generar exactamente 5 escenas que cubran de 0:00 hasta 2:05)
+    }
+    // ... DEBES generar exactamente 5 escenas que cubran de 0:00 hasta 2:05
   ]
 }
 
@@ -89,9 +107,9 @@ Reglas:
 - Genera EXACTAMENTE 5 escenas.
 - Cada escena DEBE tener EXACTAMENTE 5 objetos en la lista "frames". (Total: 25 fotogramas, 2 minutos y 5 segundos de duración).
 - MUY IMPORTANTE: La "narration" de CADA escena DEBE tener EXACTAMENTE entre 70 y 85 palabras para garantizar que al leerse en voz alta dure exactamente 25 segundos. Toda la narración sumada debe tener alrededor de 350-400 palabras en total. ESTO ES CRÍTICO.
-- El hook de la escena 1 NO debe empezar con la fecha. Arranca con una frase impactante.
+- El hook de la escena 1 NO debe ser aburrido. Arranca con una frase impactante, urgente o un misterio.
 - Cierra la escena 5 con una pregunta para generar comentarios.
-- Los frame_prompt deben ser altamente descriptivos, enfocándose en la composición visual e INCLUIR SIEMPRE los rasgos visuales del character_anchor para mantener la coherencia en las 25 imágenes.`
+- Los frame_prompt deben ser altamente descriptivos e INCLUIR SIEMPRE los rasgos visuales del character_anchor para mantener la coherencia.`;
 
   const completion = await groq.chat.completions.create({
     messages: [
@@ -113,7 +131,6 @@ Reglas:
 
   const parsed = JSON.parse(content) as GeneratedContent
 
-  // Validar estructura básica
   if (!parsed.video_script || !Array.isArray(parsed.scenes) || parsed.scenes.length === 0) {
     throw new Error('Invalid response structure from Groq')
   }
@@ -122,8 +139,8 @@ Reglas:
 }
 
 /**
- * Genera una efeméride tecnológica histórica para una fecha específica
- * cuando no existe en la base de datos.
+ * Genera una efeméride histórica MUNDIAL (cualquier tema importante) para una fecha específica
+ * cuando no existe en la base de datos o se fuerza como post principal.
  */
 export async function generateMissingEphemeris(dateString: string): Promise<{ event: string, historical_year: number }> {
   const dateObj = new Date(`${dateString}T12:00:00`);
@@ -131,14 +148,15 @@ export async function generateMissingEphemeris(dateString: string): Promise<{ ev
   const day = dateObj.getDate();
   const month = monthNames[dateObj.getMonth()];
   
-  const prompt = `Actúa como historiador de la tecnología.
-Dime el acontecimiento histórico más importante relacionado con la informática, software, hardware, internet, videojuegos o tecnología que haya ocurrido un ${day} de ${month} (en cualquier año del pasado).
-Si no hay un evento masivo exacto, dame un lanzamiento importante, el nacimiento de un pionero o la fundación de una empresa de tecnología ese día.
+  const prompt = `Actúa como un erudito de la historia universal y la cultura pop.
+Dime el acontecimiento histórico más impactante, curioso o importante de toda la historia mundial que haya ocurrido un ${day} de ${month} (en cualquier año del pasado).
+Puede ser de política, ciencia, crímenes históricos, misterios, exploración espacial, desastres, nacimientos de genios, o cultura pop que cambió el mundo.
+Debe ser una historia sumamente interesante para un video viral.
 
 Devuelve EXACTAMENTE un JSON con este formato (sin texto extra):
 {
   "historical_year": AÑO_EN_QUE_OCURRIÓ (en formato número de 4 dígitos),
-  "event": "Descripción detallada del evento, el impacto que tuvo y por qué es importante. (Máximo 2 párrafos)"
+  "event": "Descripción detallada del evento, el impacto masivo que tuvo en el mundo y el detalle más curioso o desconocido de la historia. (Máximo 2 párrafos)"
 }`;
 
   const completion = await groq.chat.completions.create({
