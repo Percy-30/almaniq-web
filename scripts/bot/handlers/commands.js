@@ -22,6 +22,289 @@ async function safeSend(text, opts = {}) {
 
 module.exports = function registerCommands(bot) {
   globalBot = bot;
+  bot.mostrarCola = async function(targetChatId = CHAT_ID) {
+    try {
+      await state.syncActivePost()
+      const res = await axios.get(
+        `${SUPABASE_URL}/rest/v1/daily_content?status=neq.publicado_todo&order=created_at.asc`,
+        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      )
+      
+      if (!res.data || res.data.length === 0) {
+        await bot.sendMessage(targetChatId, "📭 <b>Cola de producción vacía.</b>\n\nUsa /generar_dia para añadir un nuevo post a la cola.", { parse_mode: 'HTML' })
+        return
+      }
+      
+      let message = `📊 <b>Cola de Producción Activa (${res.data.length} posts)</b>\n\n`
+      const inlineKeyboard = []
+      
+      res.data.forEach((post, index) => {
+        const isActive = post.date === state.TODAY
+        const isActiveLabel = isActive ? '🔥 <b>[ACTIVO]</b>' : '⏳ [En espera]'
+        const escapedText = post.ephemeris_text ? escapeHTML(post.ephemeris_text.substring(0, 100) + '...') : 'Sin texto generado aún'
+        message += `${index + 1}. ${isActiveLabel} <code>${escapeHTML(post.date)}</code>\n📝 ${escapedText}\n⚙️ Estado: <i>${escapeHTML(post.status)}</i>\n\n`
+        
+        if (!isActive) {
+          const label = post.date.substring(11, 40) || post.date
+          inlineKeyboard.push([{
+            text: `🎯 Activar #${index + 1} (${label})`,
+            callback_data: `act_post_${post.date}`
+          }])
+        }
+      })
+      
+      const opts = { parse_mode: 'HTML' }
+      if (inlineKeyboard.length > 0) {
+        opts.reply_markup = { inline_keyboard: inlineKeyboard }
+      }
+      
+      await bot.sendMessage(targetChatId, message, opts)
+    } catch (err) {
+      await bot.sendMessage(targetChatId, `❌ Error al obtener la cola: ${err.message}`)
+    }
+  }
+  bot.generarContenidoCompleto = async function(targetDate, trendId = null) {
+    await bot.sendMessage(CHAT_ID,
+      `🚀 *Iniciando generación completa para ${targetDate}...*\n` +
+      `Esto puede tardar 30-60 segundos. Te aviso cuando termine.`,
+      { parse_mode: 'Markdown' }
+    )
+
+    try {
+      // 1. Llamar al cron del servidor para generar todo (guión, TXTs, portada en Drive)
+      const appUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3001'
+      const cronPayload = { secret: process.env.CRON_SECRET || '' }
+      if (trendId) {
+        cronPayload.trend_id = trendId
+      } else {
+        cronPayload.date = targetDate
+      }
+
+      await bot.sendMessage(CHAT_ID, `⚙️ Paso 1/3 — Generando guión con Groq AI...`)
+      const cronRes = await axios.post(`${appUrl}/api/cron/generate`, cronPayload, { timeout: 120000 })
+
+      if (!cronRes.data.success) {
+        throw new Error(cronRes.data.error || 'Error desconocido en el cron')
+      }
+
+      const generatedSlug = cronRes.data.date; // Esto tendrá el uniqueSlug de Supabase
+
+      await bot.sendMessage(CHAT_ID, `✅ Guión generado (${cronRes.data.scenes_count} escenas). Paso 2/3 — Descargando archivos...`)
+
+      // 2. Actualizar state.TODAY, state.MANUAL_ACTIVE_POST y state.SCENES_DIR a la fecha generada
+      state.MANUAL_ACTIVE_POST = generatedSlug
+      state.TODAY = generatedSlug
+      await state.syncActivePost()
+      state.SCENES_DIR = path.join(SCENES_BASE_DIR, state.TODAY)
+      if (!fs.existsSync(state.SCENES_DIR)) fs.mkdirSync(state.SCENES_DIR, { recursive: true })
+
+      // 3. Descargar los TXTs desde Supabase
+      let metaAIPromptText = null
+
+      if (SUPABASE_URL && SUPABASE_KEY) {
+        const supaRes = await axios.get(
+          `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${generatedSlug}&limit=1&select=ephemeris_text,video_script,scenes`,
+          { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+        )
+        const supaData = supaRes.data
+        if (Array.isArray(supaData) && supaData.length > 0) {
+          const record = supaData[0]
+          const ephemerisText = record.ephemeris_text || ''
+          const scenes = record.scenes || []
+
+          // Reconstruir el prompt de Meta AI localmente (igual que en el cron)
+          const baseDate = targetDate.substring(0, 10)
+          const dateObj = new Date(`${baseDate}T12:00:00`)
+          const formattedDate = dateObj.toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })
+          const ephemerisTitleMatch = ephemerisText.split('.')[0] || 'Evento Histórico'
+
+          // ── Obtener la fecha histórica REAL desde la tabla ephemerides ─────────
+          const monthNames = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre']
+          let historicalDateStr = formattedDate // fallback: fecha actual si no encontramos la histórica
+          try {
+            const ephemRes = await axios.get(
+              `${SUPABASE_URL}/rest/v1/ephemerides?display_date=eq.${baseDate}&limit=1&select=historical_day,historical_month,historical_year`,
+              { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+            )
+            if (Array.isArray(ephemRes.data) && ephemRes.data.length > 0) {
+              const e = ephemRes.data[0]
+              const hDay   = e.historical_day   || dateObj.getUTCDate()
+              const hMonth = e.historical_month || (dateObj.getUTCMonth() + 1)
+              const hYear  = e.historical_year  || dateObj.getUTCFullYear()
+              historicalDateStr = `${hDay} de ${monthNames[hMonth - 1]} de ${hYear}`
+              log('📅', `Fecha histórica real: ${historicalDateStr}`)
+            }
+          } catch (ephemErr) {
+            log('⚠️', `No se pudo obtener fecha histórica de ephemerides: ${ephemErr.message}`)
+          }
+
+          // Generar TXT del guión de audio desde las escenas de Supabase
+          let textAudio = `=== GUIÓN DE AUDIO - ${generatedSlug} ===\n\n`
+          let textVideo = `=== PROMPTS DE ANIMACIÓN (META AI) - ${generatedSlug} ===\n\n`
+          let textImagenes = `=== PROMPTS DE IMAGEN - ${generatedSlug} ===\n\n`
+
+          scenes.forEach((scene, sIndex) => {
+            const sceneHeader = `--- ESCENA ${sIndex + 1} ---\n`
+            textAudio += sceneHeader + (scene.narration || '') + '\n\n'
+            textVideo += sceneHeader
+            textImagenes += sceneHeader
+            ;(scene.frames || []).forEach((frame, fIndex) => {
+              textAudio += `F${sIndex * 5 + fIndex + 1}: ${frame.narration || frame.frame_prompt || ''}\n`
+              textVideo += `[Fotograma ${fIndex + 1}]\n${frame.animation_prompt || ''}\n\n`
+              textImagenes += `[Fotograma ${fIndex + 1}]\n${frame.frame_prompt || ''}\n\n`
+            })
+            textAudio += '\n'
+          })
+
+          metaAIPromptText = `Dale, historia de efeméride del día ${historicalDateStr} - ${truncateAtWord(ephemerisTitleMatch, 110)}
+
+Hazme 25 fotogramas animados sobre la efeméride de hoy.
+Estructura:
+Escena 1: Orígenes/Contexto - 5 fotogramas
+Escena 2: Desarrollo/Historia - 5 fotogramas  
+Escena 3: Impacto/Actualidad - 5 fotogramas
+Escena 4: Datos curiosos - 5 fotogramas
+Escena 5: Conclusión - 5 fotogramas
+
+Por cada fotograma dame:
+1. Imagen con estilo cinematográfico, alta calidad
+2. Animación sutil de 3-5 segundos
+3. NARRACIÓN EXACTA de 5 segundos
+
+Es VITAL que devuelvas la respuesta EXACTAMENTE con este formato:
+
+Me encanta la idea 🔥 
+25 fotogramas x 5 segundos = *video de 2 min 5 seg* con narración completa.
+
+Aquí tienes *toda la narración para el audio del video*:
+
+---
+
+*NARRACIÓN COMPLETA - 25 FOTOGRAMAS x 5 SEG*
+
+*ESCENA 1: [NOMBRE DE LA ESCENA]*
+*F1:* [Texto de la narración de 5 segundos]
+*F2:* [Texto de la narración de 5 segundos]
+(Y así sucesivamente hasta F25)
+
+Empezamos con el FOTOGRAMA 1`
+
+          // Guardar TXTs en la carpeta del día
+          fs.writeFileSync(path.join(state.SCENES_DIR, `01_guion_audio_${generatedSlug}.txt`), textAudio, 'utf8')
+          fs.writeFileSync(path.join(state.SCENES_DIR, `03_prompts_video_animacion_${generatedSlug}.txt`), textVideo, 'utf8')
+          fs.writeFileSync(path.join(state.SCENES_DIR, `02_prompts_imagenes_${generatedSlug}.txt`), textImagenes, 'utf8')
+          fs.writeFileSync(path.join(state.SCENES_DIR, `06_prompt_meta_ai_master_${generatedSlug}.txt`), metaAIPromptText, 'utf8')
+
+          await bot.sendMessage(CHAT_ID, `✅ Paso 2/4 — 4 archivos TXT guardados en \`scenes/${generatedSlug}/\``)
+
+          // ── Generar Prompts para Shorts (Luma/Veo 3) ─────────────────────────
+          await bot.sendMessage(CHAT_ID, `🎬 Paso 3/4 — Generando prompts cinematográficos para Shorts con IA...`)
+          try {
+            const shortsPrompts = await generateShortsPrompts(
+              historicalDateStr || generatedSlug,
+              ephemerisTitleMatch || 'Evento Histórico',
+              ephemerisText || 'Efeméride tecnológica.'
+            )
+            fs.writeFileSync(path.join(state.SCENES_DIR, `07_prompts_shorts_luma_${generatedSlug}.txt`), shortsPrompts, 'utf8')
+            
+            const scenesOut = shortsPrompts.split('|||ESCENA|||')
+            await bot.sendMessage(CHAT_ID, `🎥 *Prompts para Shorts (Cópialos uno por uno):*`, { parse_mode: 'Markdown' })
+            for (let i = 0; i < scenesOut.length; i++) {
+              const scText = scenesOut[i].trim()
+              if (scText.length > 5) {
+                await bot.sendMessage(CHAT_ID, `\`\`\`\n${scText}\n\`\`\``, { parse_mode: 'Markdown' })
+              }
+            }
+          } catch (err) {
+            log('⚠️', `No se generaron prompts de Shorts: ${err.message}`)
+            await bot.sendMessage(CHAT_ID, `⚠️ Error generando prompts de Shorts: ${err.message}`)
+          }
+        }
+      }
+
+      await bot.sendMessage(CHAT_ID, `📣 Paso 4/4 — Enviando Prompts Maestros...`)
+
+      // 4. Enviar el prompt de Meta AI y Copilot al chat
+      if (metaAIPromptText) {
+        await bot.sendMessage(CHAT_ID,
+          `🤖 *¡Generación completa para ${generatedSlug}!*\n\n` +
+          `🎯 **Post activo fijado:** \`${generatedSlug}\`\n` +
+          `💾 Archivos guardados en: \`scripts/downloads/scenes/${generatedSlug}/\`\n` +
+          `📊 Supabase: ✅ | 📂 Drive: ✅ | 📝 TXTs: ✅\n\n` +
+          `Copia el siguiente texto y pégalo en *Meta AI* en WhatsApp:`,
+          { parse_mode: 'Markdown' }
+        )
+        await bot.sendMessage(CHAT_ID, `\`\`\`\n${metaAIPromptText}\n\`\`\``, { parse_mode: 'Markdown' })
+
+        // Enviar aviso para prompt de portada
+        await bot.sendMessage(CHAT_ID,
+          `🖼️ *Para obtener el Prompt de Portada de Copilot Designer:*\n` +
+          `Escribe /prompt_portada y pégalo en https://copilot.microsoft.com/images/create\n` +
+          `Una vez tengas la foto, súbela usando /subir_portada`,
+          { parse_mode: 'Markdown' }
+        )
+      } else {
+        await bot.sendMessage(CHAT_ID,
+          `🤖 *¡Generación completa para ${generatedSlug}!*\n\n` +
+          `🎯 **Post activo fijado:** \`${generatedSlug}\`\n` +
+          `Drive y Supabase actualizados.\n` +
+          `Usa /escenas para ver las imágenes y /prompt_portada para el prompt de Copilot.`,
+          { parse_mode: 'Markdown' }
+        )
+      }
+
+    } catch (err) {
+      log('❌', `Error en /generar_dia: ${err.message}`)
+      if (err.message.includes('ECONNREFUSED')) {
+        await bot.sendMessage(CHAT_ID, `❌ *Error de conexión:* El servidor web (Next.js) no está corriendo.\n\nPor favor, ejecuta \`npm run dev\` en otra terminal o usa el script \`run-all.bat\` para iniciar la web y el bot juntos.`, { parse_mode: 'Markdown' })
+      } else {
+        await bot.sendMessage(CHAT_ID, `❌ Error generando el día: ${err.response?.data?.details || err.message}`)
+      }
+    }
+  }
+  bot.obtenerPromptPortada = async function(targetSlug = null, targetChatId = CHAT_ID) {
+    const slug = targetSlug || state.TODAY
+    await bot.sendMessage(targetChatId, `🔍 Buscando el prompt de portada para: <code>${escapeHTML(slug)}</code>...`, { parse_mode: 'HTML' })
+    try {
+      // 1. Probar primero de forma local
+      const localPath = path.join(SCENES_BASE_DIR, slug, `00_prompt_portada_copilot_${slug}.txt`)
+      if (fs.existsSync(localPath)) {
+        const promptContent = fs.readFileSync(localPath, 'utf8')
+        await bot.sendMessage(targetChatId, `🎨 <b>PROMPT PARA PORTADA (COPILOT)</b>\n\nCopia y pega el texto del siguiente mensaje en Copilot Designer:\nhttps://copilot.microsoft.com/images/create\n\nUna vez generada la imagen, mándamela con /subir_portada`, { parse_mode: 'HTML' })
+        await bot.sendMessage(targetChatId, `\`\`\`\n${String(promptContent)}\n\`\`\``, { parse_mode: 'Markdown' })
+        return
+      }
+
+      // 2. Si no existe localmente, buscar en Drive
+      const { google } = require('googleapis')
+      const oauth2 = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)
+      oauth2.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN })
+      const drive = google.drive({ version: 'v3', auth: oauth2 })
+
+      const folderSearch = await drive.files.list({
+        q: `'${process.env.GOOGLE_DRIVE_FOLDER_ID}' in parents and name='${slug}' and mimeType='application/vnd.google-apps.folder'`,
+        fields: 'files(id,name)'
+      })
+      const dayFolder = folderSearch.data.files[0]
+      if (!dayFolder) throw new Error('Carpeta del día no encontrada en Drive.')
+
+      const filesRes = await drive.files.list({
+        q: `'${dayFolder.id}' in parents and name contains '00_prompt_portada_copilot'`,
+        fields: 'files(id,name)'
+      })
+      const promptFile = filesRes.data.files[0]
+      if (!promptFile) throw new Error('No se encontró el archivo del prompt en Drive.')
+
+      const promptRes = await drive.files.get({ fileId: promptFile.id, alt: 'media' })
+      const promptContent = promptRes.data
+
+      await bot.sendMessage(targetChatId, `🎨 <b>PROMPT PARA PORTADA (COPILOT)</b>\n\nCopia y pega el texto del siguiente mensaje en Copilot Designer:\nhttps://copilot.microsoft.com/images/create\n\nUna vez generada la imagen, mándamela con /subir_portada`, { parse_mode: 'HTML' })
+      await bot.sendMessage(targetChatId, `\`\`\`\n${String(promptContent)}\n\`\`\``, { parse_mode: 'Markdown' })
+    } catch (err) {
+      log('❌', `Error obteniendo prompt: ${err.message}`)
+      await bot.sendMessage(targetChatId, `⚠️ El prompt de portada no está disponible para <code>${escapeHTML(slug)}</code>.\n\nUsa /generar_dia para generarlo con IA.`, { parse_mode: 'HTML' })
+    }
+  }
   bot.on('message', async (msg) => {
     log('📩', `Mensaje recibido de Chat ID: ${msg.chat.id} (Esperado CHAT_ID: ${CHAT_ID}). Texto: "${msg.text || ''}"`)
     if (msg.chat.id !== CHAT_ID) return;
@@ -98,47 +381,6 @@ module.exports = function registerCommands(bot) {
   }
 
   // bot.mostrarCola — Función reutilizable para mostrar la cola de producción
-  bot.mostrarCola = async function(targetChatId = CHAT_ID) {
-    try {
-      await state.syncActivePost()
-      const res = await axios.get(
-        `${SUPABASE_URL}/rest/v1/daily_content?status=neq.publicado_todo&order=created_at.asc`,
-        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
-      )
-      
-      if (!res.data || res.data.length === 0) {
-        await bot.sendMessage(targetChatId, "📭 <b>Cola de producción vacía.</b>\n\nUsa /generar_dia para añadir un nuevo post a la cola.", { parse_mode: 'HTML' })
-        return
-      }
-      
-      let message = `📊 <b>Cola de Producción Activa (${res.data.length} posts)</b>\n\n`
-      const inlineKeyboard = []
-      
-      res.data.forEach((post, index) => {
-        const isActive = post.date === state.TODAY
-        const isActiveLabel = isActive ? '🔥 <b>[ACTIVO]</b>' : '⏳ [En espera]'
-        const escapedText = post.ephemeris_text ? escapeHTML(post.ephemeris_text.substring(0, 100) + '...') : 'Sin texto generado aún'
-        message += `${index + 1}. ${isActiveLabel} <code>${escapeHTML(post.date)}</code>\n📝 ${escapedText}\n⚙️ Estado: <i>${escapeHTML(post.status)}</i>\n\n`
-        
-        if (!isActive) {
-          const label = post.date.substring(11, 40) || post.date
-          inlineKeyboard.push([{
-            text: `🎯 Activar #${index + 1} (${label})`,
-            callback_data: `act_post_${post.date}`
-          }])
-        }
-      })
-      
-      const opts = { parse_mode: 'HTML' }
-      if (inlineKeyboard.length > 0) {
-        opts.reply_markup = { inline_keyboard: inlineKeyboard }
-      }
-      
-      await bot.sendMessage(targetChatId, message, opts)
-    } catch (err) {
-      await bot.sendMessage(targetChatId, `❌ Error al obtener la cola: ${err.message}`)
-    }
-  }
 
   // /cola — Ver la lista de producción pendiente en la base de datos
   if (text === '/cola' || text === '/queue') {
@@ -426,205 +668,6 @@ module.exports = function registerCommands(bot) {
     return
   }
 
-  bot.generarContenidoCompleto = async function(targetDate, trendId = null) {
-    await bot.sendMessage(CHAT_ID,
-      `🚀 *Iniciando generación completa para ${targetDate}...*\n` +
-      `Esto puede tardar 30-60 segundos. Te aviso cuando termine.`,
-      { parse_mode: 'Markdown' }
-    )
-
-    try {
-      // 1. Llamar al cron del servidor para generar todo (guión, TXTs, portada en Drive)
-      const appUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3001'
-      const cronPayload = { secret: process.env.CRON_SECRET || '' }
-      if (trendId) {
-        cronPayload.trend_id = trendId
-      } else {
-        cronPayload.date = targetDate
-      }
-
-      await bot.sendMessage(CHAT_ID, `⚙️ Paso 1/3 — Generando guión con Groq AI...`)
-      const cronRes = await axios.post(`${appUrl}/api/cron/generate`, cronPayload, { timeout: 120000 })
-
-      if (!cronRes.data.success) {
-        throw new Error(cronRes.data.error || 'Error desconocido en el cron')
-      }
-
-      const generatedSlug = cronRes.data.date; // Esto tendrá el uniqueSlug de Supabase
-
-      await bot.sendMessage(CHAT_ID, `✅ Guión generado (${cronRes.data.scenes_count} escenas). Paso 2/3 — Descargando archivos...`)
-
-      // 2. Actualizar state.TODAY, state.MANUAL_ACTIVE_POST y state.SCENES_DIR a la fecha generada
-      state.MANUAL_ACTIVE_POST = generatedSlug
-      state.TODAY = generatedSlug
-      await state.syncActivePost()
-      state.SCENES_DIR = path.join(SCENES_BASE_DIR, state.TODAY)
-      if (!fs.existsSync(state.SCENES_DIR)) fs.mkdirSync(state.SCENES_DIR, { recursive: true })
-
-      // 3. Descargar los TXTs desde Supabase
-      let metaAIPromptText = null
-
-      if (SUPABASE_URL && SUPABASE_KEY) {
-        const supaRes = await axios.get(
-          `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${generatedSlug}&limit=1&select=ephemeris_text,video_script,scenes`,
-          { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
-        )
-        const supaData = supaRes.data
-        if (Array.isArray(supaData) && supaData.length > 0) {
-          const record = supaData[0]
-          const ephemerisText = record.ephemeris_text || ''
-          const scenes = record.scenes || []
-
-          // Reconstruir el prompt de Meta AI localmente (igual que en el cron)
-          const baseDate = targetDate.substring(0, 10)
-          const dateObj = new Date(`${baseDate}T12:00:00`)
-          const formattedDate = dateObj.toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })
-          const ephemerisTitleMatch = ephemerisText.split('.')[0] || 'Evento Histórico'
-
-          // ── Obtener la fecha histórica REAL desde la tabla ephemerides ─────────
-          const monthNames = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre']
-          let historicalDateStr = formattedDate // fallback: fecha actual si no encontramos la histórica
-          try {
-            const ephemRes = await axios.get(
-              `${SUPABASE_URL}/rest/v1/ephemerides?display_date=eq.${baseDate}&limit=1&select=historical_day,historical_month,historical_year`,
-              { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
-            )
-            if (Array.isArray(ephemRes.data) && ephemRes.data.length > 0) {
-              const e = ephemRes.data[0]
-              const hDay   = e.historical_day   || dateObj.getUTCDate()
-              const hMonth = e.historical_month || (dateObj.getUTCMonth() + 1)
-              const hYear  = e.historical_year  || dateObj.getUTCFullYear()
-              historicalDateStr = `${hDay} de ${monthNames[hMonth - 1]} de ${hYear}`
-              log('📅', `Fecha histórica real: ${historicalDateStr}`)
-            }
-          } catch (ephemErr) {
-            log('⚠️', `No se pudo obtener fecha histórica de ephemerides: ${ephemErr.message}`)
-          }
-
-          // Generar TXT del guión de audio desde las escenas de Supabase
-          let textAudio = `=== GUIÓN DE AUDIO - ${generatedSlug} ===\n\n`
-          let textVideo = `=== PROMPTS DE ANIMACIÓN (META AI) - ${generatedSlug} ===\n\n`
-          let textImagenes = `=== PROMPTS DE IMAGEN - ${generatedSlug} ===\n\n`
-
-          scenes.forEach((scene, sIndex) => {
-            const sceneHeader = `--- ESCENA ${sIndex + 1} ---\n`
-            textAudio += sceneHeader + (scene.narration || '') + '\n\n'
-            textVideo += sceneHeader
-            textImagenes += sceneHeader
-            ;(scene.frames || []).forEach((frame, fIndex) => {
-              textAudio += `F${sIndex * 5 + fIndex + 1}: ${frame.narration || frame.frame_prompt || ''}\n`
-              textVideo += `[Fotograma ${fIndex + 1}]\n${frame.animation_prompt || ''}\n\n`
-              textImagenes += `[Fotograma ${fIndex + 1}]\n${frame.frame_prompt || ''}\n\n`
-            })
-            textAudio += '\n'
-          })
-
-          metaAIPromptText = `Dale, historia de efeméride del día ${historicalDateStr} - ${truncateAtWord(ephemerisTitleMatch, 110)}
-
-Hazme 25 fotogramas animados sobre la efeméride de hoy.
-Estructura:
-Escena 1: Orígenes/Contexto - 5 fotogramas
-Escena 2: Desarrollo/Historia - 5 fotogramas  
-Escena 3: Impacto/Actualidad - 5 fotogramas
-Escena 4: Datos curiosos - 5 fotogramas
-Escena 5: Conclusión - 5 fotogramas
-
-Por cada fotograma dame:
-1. Imagen con estilo cinematográfico, alta calidad
-2. Animación sutil de 3-5 segundos
-3. NARRACIÓN EXACTA de 5 segundos
-
-Es VITAL que devuelvas la respuesta EXACTAMENTE con este formato:
-
-Me encanta la idea 🔥 
-25 fotogramas x 5 segundos = *video de 2 min 5 seg* con narración completa.
-
-Aquí tienes *toda la narración para el audio del video*:
-
----
-
-*NARRACIÓN COMPLETA - 25 FOTOGRAMAS x 5 SEG*
-
-*ESCENA 1: [NOMBRE DE LA ESCENA]*
-*F1:* [Texto de la narración de 5 segundos]
-*F2:* [Texto de la narración de 5 segundos]
-(Y así sucesivamente hasta F25)
-
-Empezamos con el FOTOGRAMA 1`
-
-          // Guardar TXTs en la carpeta del día
-          fs.writeFileSync(path.join(state.SCENES_DIR, `01_guion_audio_${generatedSlug}.txt`), textAudio, 'utf8')
-          fs.writeFileSync(path.join(state.SCENES_DIR, `03_prompts_video_animacion_${generatedSlug}.txt`), textVideo, 'utf8')
-          fs.writeFileSync(path.join(state.SCENES_DIR, `02_prompts_imagenes_${generatedSlug}.txt`), textImagenes, 'utf8')
-          fs.writeFileSync(path.join(state.SCENES_DIR, `06_prompt_meta_ai_master_${generatedSlug}.txt`), metaAIPromptText, 'utf8')
-
-          await bot.sendMessage(CHAT_ID, `✅ Paso 2/4 — 4 archivos TXT guardados en \`scenes/${generatedSlug}/\``)
-
-          // ── Generar Prompts para Shorts (Luma/Veo 3) ─────────────────────────
-          await bot.sendMessage(CHAT_ID, `🎬 Paso 3/4 — Generando prompts cinematográficos para Shorts con IA...`)
-          try {
-            const shortsPrompts = await generateShortsPrompts(
-              historicalDateStr || generatedSlug,
-              ephemerisTitleMatch || 'Evento Histórico',
-              ephemerisText || 'Efeméride tecnológica.'
-            )
-            fs.writeFileSync(path.join(state.SCENES_DIR, `07_prompts_shorts_luma_${generatedSlug}.txt`), shortsPrompts, 'utf8')
-            
-            const scenesOut = shortsPrompts.split('|||ESCENA|||')
-            await bot.sendMessage(CHAT_ID, `🎥 *Prompts para Shorts (Cópialos uno por uno):*`, { parse_mode: 'Markdown' })
-            for (let i = 0; i < scenesOut.length; i++) {
-              const scText = scenesOut[i].trim()
-              if (scText.length > 5) {
-                await bot.sendMessage(CHAT_ID, `\`\`\`\n${scText}\n\`\`\``, { parse_mode: 'Markdown' })
-              }
-            }
-          } catch (err) {
-            log('⚠️', `No se generaron prompts de Shorts: ${err.message}`)
-            await bot.sendMessage(CHAT_ID, `⚠️ Error generando prompts de Shorts: ${err.message}`)
-          }
-        }
-      }
-
-      await bot.sendMessage(CHAT_ID, `📣 Paso 4/4 — Enviando Prompts Maestros...`)
-
-      // 4. Enviar el prompt de Meta AI y Copilot al chat
-      if (metaAIPromptText) {
-        await bot.sendMessage(CHAT_ID,
-          `🤖 *¡Generación completa para ${generatedSlug}!*\n\n` +
-          `🎯 **Post activo fijado:** \`${generatedSlug}\`\n` +
-          `💾 Archivos guardados en: \`scripts/downloads/scenes/${generatedSlug}/\`\n` +
-          `📊 Supabase: ✅ | 📂 Drive: ✅ | 📝 TXTs: ✅\n\n` +
-          `Copia el siguiente texto y pégalo en *Meta AI* en WhatsApp:`,
-          { parse_mode: 'Markdown' }
-        )
-        await bot.sendMessage(CHAT_ID, `\`\`\`\n${metaAIPromptText}\n\`\`\``, { parse_mode: 'Markdown' })
-
-        // Enviar aviso para prompt de portada
-        await bot.sendMessage(CHAT_ID,
-          `🖼️ *Para obtener el Prompt de Portada de Copilot Designer:*\n` +
-          `Escribe /prompt_portada y pégalo en https://copilot.microsoft.com/images/create\n` +
-          `Una vez tengas la foto, súbela usando /subir_portada`,
-          { parse_mode: 'Markdown' }
-        )
-      } else {
-        await bot.sendMessage(CHAT_ID,
-          `🤖 *¡Generación completa para ${generatedSlug}!*\n\n` +
-          `🎯 **Post activo fijado:** \`${generatedSlug}\`\n` +
-          `Drive y Supabase actualizados.\n` +
-          `Usa /escenas para ver las imágenes y /prompt_portada para el prompt de Copilot.`,
-          { parse_mode: 'Markdown' }
-        )
-      }
-
-    } catch (err) {
-      log('❌', `Error en /generar_dia: ${err.message}`)
-      if (err.message.includes('ECONNREFUSED')) {
-        await bot.sendMessage(CHAT_ID, `❌ *Error de conexión:* El servidor web (Next.js) no está corriendo.\n\nPor favor, ejecuta \`npm run dev\` en otra terminal o usa el script \`run-all.bat\` para iniciar la web y el bot juntos.`, { parse_mode: 'Markdown' })
-      } else {
-        await bot.sendMessage(CHAT_ID, `❌ Error generando el día: ${err.response?.data?.details || err.message}`)
-      }
-    }
-  }
 
   if (text.startsWith('/generar_dia')) {
     const parts = (msg.text || '').trim().split(' ')
@@ -1211,49 +1254,6 @@ Empezamos con el FOTOGRAMA 1`
   }
 
   // bot.obtenerPromptPortada — Obtener el prompt de portada (local o de Drive)
-  bot.obtenerPromptPortada = async function(targetSlug = null, targetChatId = CHAT_ID) {
-    const slug = targetSlug || state.TODAY
-    await bot.sendMessage(targetChatId, `🔍 Buscando el prompt de portada para: <code>${escapeHTML(slug)}</code>...`, { parse_mode: 'HTML' })
-    try {
-      // 1. Probar primero de forma local
-      const localPath = path.join(SCENES_BASE_DIR, slug, `00_prompt_portada_copilot_${slug}.txt`)
-      if (fs.existsSync(localPath)) {
-        const promptContent = fs.readFileSync(localPath, 'utf8')
-        await bot.sendMessage(targetChatId, `🎨 <b>PROMPT PARA PORTADA (COPILOT)</b>\n\nCopia y pega el texto del siguiente mensaje en Copilot Designer:\nhttps://copilot.microsoft.com/images/create\n\nUna vez generada la imagen, mándamela con /subir_portada`, { parse_mode: 'HTML' })
-        await bot.sendMessage(targetChatId, `\`\`\`\n${String(promptContent)}\n\`\`\``, { parse_mode: 'Markdown' })
-        return
-      }
-
-      // 2. Si no existe localmente, buscar en Drive
-      const { google } = require('googleapis')
-      const oauth2 = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)
-      oauth2.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN })
-      const drive = google.drive({ version: 'v3', auth: oauth2 })
-
-      const folderSearch = await drive.files.list({
-        q: `'${process.env.GOOGLE_DRIVE_FOLDER_ID}' in parents and name='${slug}' and mimeType='application/vnd.google-apps.folder'`,
-        fields: 'files(id,name)'
-      })
-      const dayFolder = folderSearch.data.files[0]
-      if (!dayFolder) throw new Error('Carpeta del día no encontrada en Drive.')
-
-      const filesRes = await drive.files.list({
-        q: `'${dayFolder.id}' in parents and name contains '00_prompt_portada_copilot'`,
-        fields: 'files(id,name)'
-      })
-      const promptFile = filesRes.data.files[0]
-      if (!promptFile) throw new Error('No se encontró el archivo del prompt en Drive.')
-
-      const promptRes = await drive.files.get({ fileId: promptFile.id, alt: 'media' })
-      const promptContent = promptRes.data
-
-      await bot.sendMessage(targetChatId, `🎨 <b>PROMPT PARA PORTADA (COPILOT)</b>\n\nCopia y pega el texto del siguiente mensaje en Copilot Designer:\nhttps://copilot.microsoft.com/images/create\n\nUna vez generada la imagen, mándamela con /subir_portada`, { parse_mode: 'HTML' })
-      await bot.sendMessage(targetChatId, `\`\`\`\n${String(promptContent)}\n\`\`\``, { parse_mode: 'Markdown' })
-    } catch (err) {
-      log('❌', `Error obteniendo prompt: ${err.message}`)
-      await bot.sendMessage(targetChatId, `⚠️ El prompt de portada no está disponible para <code>${escapeHTML(slug)}</code>.\n\nUsa /generar_dia para generarlo con IA.`, { parse_mode: 'HTML' })
-    }
-  }
 
   // /prompt_portada — Enviar el prompt de Copilot
   if (text === '/prompt_portada') {
