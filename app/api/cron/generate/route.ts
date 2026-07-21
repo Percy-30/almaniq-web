@@ -291,7 +291,7 @@ export async function POST(request: NextRequest) {
         const bgUrl = getPollinationsImageUrl(coverBgPrompt, { width: 1200, height: 630, seed: baseSeed, model: 'flux' })
         
         // Construir URL de nuestra API de Satori
-        const ephemerisTitleMatch = ephemerisText.split('.')[0] || 'Evento Histórico'
+        const ephemerisTitleMatch = rawEventText.split('.')[0] || 'Evento Histórico'
         const ogUrl = new URL(`${protocol}://${host}/api/og/cover`)
         ogUrl.searchParams.set('date', formattedDate)          // Fecha actual (pie de imagen)
         ogUrl.searchParams.set('ephemerisDate', fechaExplicita) // Fecha histórica REAL del evento
