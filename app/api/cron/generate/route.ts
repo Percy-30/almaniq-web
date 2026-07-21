@@ -342,22 +342,18 @@ export async function POST(request: NextRequest) {
 
         // Subir los 5 archivos de texto (incluido el prompt de Copilot con plantilla maestra)
         console.log(`[Drive] Subiendo archivos de texto...`)
-        if (generated.copilot_cover_prompt) {
-          // Groq devuelve los 4 campos variables; los inyectamos en la plantilla maestra
-          let copilotVars: any = {}
-          try {
-            // Groq puede devolver el JSON como string dentro del campo
-            const raw = generated.copilot_cover_prompt
-            const jsonStr = raw.includes('{') ? raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1) : null
-            if (jsonStr) copilotVars = JSON.parse(jsonStr.replace(/'/g, '"'))
-          } catch {}
-          // fechaExplicita es siempre historicalDateStr (ej: "13 de julio de 2001") — fuente de verdad
-          const fechaHist  = fechaExplicita  // fecha histórica REAL del evento (nunca la fecha actual)
-          const tituloMain = copilotVars.titulo_principal || truncateAtWord(ephemerisTitleMatch, 120)
-          const subtit     = copilotVars.subtitulo        || truncateAtWord(rawEventText, 200)
-          const elemVisual = copilotVars.elemento_visual  || truncateAtWord(ephemerisTitleMatch, 100)
+        let copilotVars: any = {}
+        try {
+          const raw = generated.copilot_cover_prompt || ''
+          const jsonStr = raw.includes('{') ? raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1) : null
+          if (jsonStr) copilotVars = JSON.parse(jsonStr.replace(/'/g, '"'))
+        } catch {}
+        const fechaHist  = fechaExplicita
+        const tituloMain = copilotVars.titulo_principal || truncateAtWord(ephemerisTitleMatch, 120)
+        const subtit     = copilotVars.subtitulo        || truncateAtWord(rawEventText, 200)
+        const elemVisual = copilotVars.elemento_visual  || truncateAtWord(ephemerisTitleMatch, 100)
 
-          const fullCopilotPrompt = `Diseño tecnológico futurista estilo cyberpunk premium, miniatura profesional de YouTube, formato panorámico 16:9.
+        const fullCopilotPrompt = `Diseño tecnológico futurista estilo cyberpunk premium, miniatura profesional de YouTube, formato panorámico 16:9.
 
 MANTENER SIEMPRE LA MISMA IDENTIDAD VISUAL DE LA MARCA "Almaniq".
 
@@ -371,22 +367,10 @@ Debajo un gran título principal:
 Almaniq
 
 Subtítulo:
-Descubre la historia de la programación día a día
-
-La cabecera debe permanecer exactamente igual en todas las imágenes.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-FONDO GENERAL
-
-Centro de datos futurista. Circuitos digitales. Interfaces holográficas. Paneles HUD transparentes. Redes digitales. Efectos de energía. Iluminación neón azul y naranja. Ambiente tecnológico cinematográfico. Estética cyberpunk premium. Sin espacios vacíos.
+Descubre la historia de la programación y tecnología día a día
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 CONTENIDO VARIABLE
-
-EFEMÉRIDE DEL DÍA
-
-FECHA HISTÓRICA:
-${fechaHist}
 
 TÍTULO PRINCIPAL:
 ${tituloMain}
@@ -398,68 +382,17 @@ ELEMENTO VISUAL PRINCIPAL:
 ${elemVisual}
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-REGLA CRÍTICA DE FECHAS
-
-Mostrar claramente dos fechas distintas:
-
-FECHA HISTÓRICA: ${fechaHist}
-FECHA ACTUAL: ${formattedDate}
-
-IMPORTANTE:
-- La FECHA HISTÓRICA debe aparecer únicamente en la sección principal de la efeméride.
-- La FECHA ACTUAL debe aparecer únicamente en el pie de imagen.
-- NO CONFUNDIR AMBAS FECHAS.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 COMPOSICIÓN VISUAL
 
-LADO IZQUIERDO
-Mostrar el protagonista principal de la efeméride: ${elemVisual}
-Retrato realista y cinematográfico. El protagonista debe ocupar aproximadamente el 35% de la imagen.
-
-CENTRO
-Mostrar en texto grande y perfectamente legible:
-EFEMÉRIDE DEL DÍA
-${fechaHist}
-${tituloMain}
-${subtit}
-El texto debe ser el elemento dominante — aproximadamente el 40% de la composición.
-
-LADO DERECHO
-Globo terráqueo holográfico futurista con redes luminosas globales. Representar el impacto mundial. Paneles informativos relacionados con la efeméride — aproximadamente el 25% de la composición.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-BADGE SUPERIOR DERECHO
-
-TECH HISTORY
-SERIE OFICIAL
-Estilo HUD futurista. Color naranja neón.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PIE DE IMAGEN
+Mostrar en estilo cyberpunk el tema: ${tituloMain}
+Retrato o elementos realistas y cinematográficos con iluminación neón azul y naranja.
+Todo el texto en español neutro, perfectamente legible.
 
 Fecha actual: ${formattedDate}
-© 2026 ATP Dev | v0.1.0 |
+© 2026 Almaniq | v0.1.0`
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-REGLAS OBLIGATORIAS
-
-- Todo el texto debe estar completamente en español.
-- Todo el texto debe ser perfectamente legible.
-- Sin errores ortográficos.
-- No agregar textos aleatorios ni inventar fechas.
-- No agregar marcas de agua ni logotipos inventados.
-- No deformar letras ni cortar palabras.
-- Mantener siempre la misma identidad visual de Almaniq.
-- Calidad profesional cinematográfica.
-- Estética consistente entre todas las publicaciones.
-- Sin espacios vacíos.
-- Ultra detallado. Cyberpunk premium.`
-
-          await uploadFileToDrive(Buffer.from(fullCopilotPrompt, 'utf-8'), `00_prompt_portada_copilot_${today}.txt`, 'text/plain', driveFolderId)
-          // Guardar para usar en el envío de Telegram
-          ;(generated as any)._fullCopilotPrompt = fullCopilotPrompt
-        }
+        await uploadFileToDrive(Buffer.from(fullCopilotPrompt, 'utf-8'), `00_prompt_portada_copilot_${today}.txt`, 'text/plain', driveFolderId)
+        ;(generated as any)._fullCopilotPrompt = fullCopilotPrompt
         await uploadFileToDrive(Buffer.from(textAudio, 'utf-8'), `01_guion_audio_${today}.txt`, 'text/plain', driveFolderId)
         await uploadFileToDrive(Buffer.from(textImagenes, 'utf-8'), `02_prompts_imagenes_${today}.txt`, 'text/plain', driveFolderId)
         await uploadFileToDrive(Buffer.from(textVideo, 'utf-8'), `03_prompts_video_animacion_${today}.txt`, 'text/plain', driveFolderId)

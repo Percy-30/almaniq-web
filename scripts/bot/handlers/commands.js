@@ -448,8 +448,10 @@ module.exports = function registerCommands(bot) {
 
       await bot.sendMessage(CHAT_ID, `✅ Guión generado (${cronRes.data.scenes_count} escenas). Paso 2/3 — Descargando archivos...`)
 
-      // 2. Actualizar state.TODAY y state.SCENES_DIR a la fecha generada
+      // 2. Actualizar state.TODAY, state.MANUAL_ACTIVE_POST y state.SCENES_DIR a la fecha generada
+      state.MANUAL_ACTIVE_POST = generatedSlug
       state.TODAY = generatedSlug
+      await state.syncActivePost()
       state.SCENES_DIR = path.join(SCENES_BASE_DIR, state.TODAY)
       if (!fs.existsSync(state.SCENES_DIR)) fs.mkdirSync(state.SCENES_DIR, { recursive: true })
 
@@ -511,7 +513,6 @@ module.exports = function registerCommands(bot) {
             textAudio += '\n'
           })
 
-          // Prompt de Meta AI (usa fecha histórica REAL del evento, no la fecha de hoy)
           metaAIPromptText = `Dale, historia de efeméride del día ${historicalDateStr} - ${truncateAtWord(ephemerisTitleMatch, 110)}
 
 Hazme 25 fotogramas animados sobre la efeméride de hoy.
@@ -578,24 +579,33 @@ Empezamos con el FOTOGRAMA 1`
         }
       }
 
-      await bot.sendMessage(CHAT_ID, `📣 Paso 4/4 — Enviando Prompt Maestro para Meta AI...`)
+      await bot.sendMessage(CHAT_ID, `📣 Paso 4/4 — Enviando Prompts Maestros...`)
 
-      // 4. Enviar el prompt de Meta AI al chat (en partes si es largo)
+      // 4. Enviar el prompt de Meta AI y Copilot al chat
       if (metaAIPromptText) {
-        // Enviar primero el contexto
         await bot.sendMessage(CHAT_ID,
           `🤖 *¡Generación completa para ${generatedSlug}!*\n\n` +
+          `🎯 **Post activo fijado:** \`${generatedSlug}\`\n` +
           `💾 Archivos guardados en: \`scripts/downloads/scenes/${generatedSlug}/\`\n` +
           `📊 Supabase: ✅ | 📂 Drive: ✅ | 📝 TXTs: ✅\n\n` +
           `Copia el siguiente texto y pégalo en *Meta AI* en WhatsApp:`,
           { parse_mode: 'Markdown' }
         )
-        // Enviar el prompt completo en bloque de código
         await bot.sendMessage(CHAT_ID, `\`\`\`\n${metaAIPromptText}\n\`\`\``, { parse_mode: 'Markdown' })
+
+        // Enviar aviso para prompt de portada
+        await bot.sendMessage(CHAT_ID,
+          `🖼️ *Para obtener el Prompt de Portada de Copilot Designer:*\n` +
+          `Escribe /prompt_portada y pégalo en https://copilot.microsoft.com/images/create\n` +
+          `Una vez tengas la foto, súbela usando /subir_portada`,
+          { parse_mode: 'Markdown' }
+        )
       } else {
         await bot.sendMessage(CHAT_ID,
-          `🤖 *¡Generación completa para ${generatedSlug}!*\n\nDrive y Supabase actualizados.\n` +
-          `Usa /escenas para ver las imágenes.`,
+          `🤖 *¡Generación completa para ${generatedSlug}!*\n\n` +
+          `🎯 **Post activo fijado:** \`${generatedSlug}\`\n` +
+          `Drive y Supabase actualizados.\n` +
+          `Usa /escenas para ver las imágenes y /prompt_portada para el prompt de Copilot.`,
           { parse_mode: 'Markdown' }
         )
       }
