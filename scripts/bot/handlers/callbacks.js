@@ -42,13 +42,93 @@ module.exports = function registerCallbacks(bot) {
     // Activar un post de la cola manualmente
     if (data.startsWith('act_post_')) {
       const slug = data.replace('act_post_', '');
-      await bot.answerCallbackQuery(callbackQuery.id);
-      
       state.MANUAL_ACTIVE_POST = slug;
       await state.syncActivePost();
-      
-      await bot.editMessageReplyMarkup({ inline_keyboard: [] }, { chat_id: chatId, message_id: messageId });
-      await bot.sendMessage(chatId, `🎯 *Post activo cambiado a:*\n\`${slug}\`\n\nAhora todos los comandos clásicos (/escenas, listo, /publicar_video, etc.) se ejecutarán sobre este post.`, { parse_mode: 'Markdown' });
+
+      await bot.answerCallbackQuery(callbackQuery.id, { text: `🎯 Post activado: ${slug}` });
+
+      try {
+        await bot.editMessageReplyMarkup({ inline_keyboard: [] }, { chat_id: chatId, message_id: messageId });
+      } catch (err) {}
+
+      // Obtener info del post desde Supabase
+      let status = 'pendiente';
+      let title = slug;
+      try {
+        const res = await axios.get(
+          `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${slug}&limit=1`,
+          { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+        );
+        if (res.data && res.data.length > 0) {
+          status = res.data[0].status || 'pendiente';
+          if (res.data[0].ephemeris_text) {
+            title = res.data[0].ephemeris_text.split('.')[0];
+          }
+        }
+      } catch (e) {}
+
+      const isGenerated = (status !== 'pendiente' && status !== 'creado');
+      const actionButtonText = isGenerated ? '🔄 Regenerar Contenido con IA' : '🚀 Generar Contenido con IA';
+
+      const buttons = [
+        [
+          { text: actionButtonText, callback_data: `gen_slug_${slug}` }
+        ],
+        [
+          { text: '🖼️ Prompt Portada (Copilot)', callback_data: `prompt_portada_${slug}` },
+          { text: '📋 Ver Escenas', callback_data: `escenas_${slug}` }
+        ],
+        [
+          { text: '📊 Ver Cola Actualizada', callback_data: 'refresh_queue' }
+        ]
+      ];
+
+      await bot.sendMessage(
+        chatId,
+        `🎯 <b>Post Activo Fijado:</b>\n` +
+        `<code>${escapeHTML(slug)}</code>\n\n` +
+        `📝 <b>Tema:</b> ${escapeHTML(title)}\n` +
+        `⚙️ <b>Estado actual:</b> <i>${escapeHTML(status)}</i>\n\n` +
+        `¿Qué deseas hacer ahora? Elige una opción:`,
+        {
+          parse_mode: 'HTML',
+          reply_markup: { inline_keyboard: buttons }
+        }
+      );
+      return;
+    }
+
+    // Refrescar la cola de producción activa
+    if (data === 'refresh_queue') {
+      await bot.answerCallbackQuery(callbackQuery.id);
+      if (typeof bot.mostrarCola === 'function') {
+        await bot.mostrarCola(chatId);
+      }
+      return;
+    }
+
+    // Generar o Regenerar contenido para un slug específico
+    if (data.startsWith('gen_slug_')) {
+      const slug = data.replace('gen_slug_', '');
+      await bot.answerCallbackQuery(callbackQuery.id, { text: `🚀 Iniciando generación para ${slug}` });
+      try {
+        await bot.editMessageReplyMarkup({ inline_keyboard: [] }, { chat_id: chatId, message_id: messageId });
+      } catch (err) {}
+      state.MANUAL_ACTIVE_POST = slug;
+      await state.syncActivePost();
+      await bot.generarContenidoCompleto(slug);
+      return;
+    }
+
+    // Solicitar prompt de portada para un slug específico
+    if (data.startsWith('prompt_portada_')) {
+      const slug = data.replace('prompt_portada_', '');
+      await bot.answerCallbackQuery(callbackQuery.id);
+      state.MANUAL_ACTIVE_POST = slug;
+      await state.syncActivePost();
+      if (typeof bot.obtenerPromptPortada === 'function') {
+        await bot.obtenerPromptPortada(slug, chatId);
+      }
       return;
     }
     

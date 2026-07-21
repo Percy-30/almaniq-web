@@ -97,16 +97,17 @@ module.exports = function registerCommands(bot) {
     return;
   }
 
-  // /cola — Ver la lista de producción pendiente en la base de datos
-  if (text === '/cola' || text === '/queue') {
+  // bot.mostrarCola — Función reutilizable para mostrar la cola de producción
+  bot.mostrarCola = async function(targetChatId = CHAT_ID) {
     try {
+      await state.syncActivePost()
       const res = await axios.get(
         `${SUPABASE_URL}/rest/v1/daily_content?status=neq.publicado_todo&order=created_at.asc`,
         { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
       )
       
       if (!res.data || res.data.length === 0) {
-        await bot.sendMessage(CHAT_ID, "📭 <b>Cola de producción vacía.</b>\n\nUsa /generar_dia para añadir un nuevo post a la cola.", { parse_mode: 'HTML' })
+        await bot.sendMessage(targetChatId, "📭 <b>Cola de producción vacía.</b>\n\nUsa /generar_dia para añadir un nuevo post a la cola.", { parse_mode: 'HTML' })
         return
       }
       
@@ -133,10 +134,15 @@ module.exports = function registerCommands(bot) {
         opts.reply_markup = { inline_keyboard: inlineKeyboard }
       }
       
-      await bot.sendMessage(CHAT_ID, message, opts)
+      await bot.sendMessage(targetChatId, message, opts)
     } catch (err) {
-      await bot.sendMessage(CHAT_ID, `❌ Error al obtener la cola: ${err.message}`)
+      await bot.sendMessage(targetChatId, `❌ Error al obtener la cola: ${err.message}`)
     }
+  }
+
+  // /cola — Ver la lista de producción pendiente en la base de datos
+  if (text === '/cola' || text === '/queue') {
+    await bot.mostrarCola(CHAT_ID)
     return
   }
 
@@ -1204,25 +1210,33 @@ Empezamos con el FOTOGRAMA 1`
     return
   }
 
-  // /prompt_portada — Enviar el prompt de Copilot
-
-  if (text === '/prompt_portada') {
-    await bot.sendMessage(CHAT_ID, `🔍 Buscando el prompt de portada en Drive...`)
+  // bot.obtenerPromptPortada — Obtener el prompt de portada (local o de Drive)
+  bot.obtenerPromptPortada = async function(targetSlug = null, targetChatId = CHAT_ID) {
+    const slug = targetSlug || state.TODAY
+    await bot.sendMessage(targetChatId, `🔍 Buscando el prompt de portada para: <code>${escapeHTML(slug)}</code>...`, { parse_mode: 'HTML' })
     try {
+      // 1. Probar primero de forma local
+      const localPath = path.join(SCENES_BASE_DIR, slug, `00_prompt_portada_copilot_${slug}.txt`)
+      if (fs.existsSync(localPath)) {
+        const promptContent = fs.readFileSync(localPath, 'utf8')
+        await bot.sendMessage(targetChatId, `🎨 <b>PROMPT PARA PORTADA (COPILOT)</b>\n\nCopia y pega el texto del siguiente mensaje en Copilot Designer:\nhttps://copilot.microsoft.com/images/create\n\nUna vez generada la imagen, mándamela con /subir_portada`, { parse_mode: 'HTML' })
+        await bot.sendMessage(targetChatId, `\`\`\`\n${String(promptContent)}\n\`\`\``, { parse_mode: 'Markdown' })
+        return
+      }
+
+      // 2. Si no existe localmente, buscar en Drive
       const { google } = require('googleapis')
       const oauth2 = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)
       oauth2.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN })
       const drive = google.drive({ version: 'v3', auth: oauth2 })
 
-      // Buscar carpeta de hoy
       const folderSearch = await drive.files.list({
-        q: `'${process.env.GOOGLE_DRIVE_FOLDER_ID}' in parents and name='${state.TODAY}' and mimeType='application/vnd.google-apps.folder'`,
+        q: `'${process.env.GOOGLE_DRIVE_FOLDER_ID}' in parents and name='${slug}' and mimeType='application/vnd.google-apps.folder'`,
         fields: 'files(id,name)'
       })
       const dayFolder = folderSearch.data.files[0]
       if (!dayFolder) throw new Error('Carpeta del día no encontrada en Drive.')
 
-      // Buscar archivo del prompt
       const filesRes = await drive.files.list({
         q: `'${dayFolder.id}' in parents and name contains '00_prompt_portada_copilot'`,
         fields: 'files(id,name)'
@@ -1233,15 +1247,17 @@ Empezamos con el FOTOGRAMA 1`
       const promptRes = await drive.files.get({ fileId: promptFile.id, alt: 'media' })
       const promptContent = promptRes.data
 
-      // Enviamos ambos mensajes como texto plano para evitar errores de parsing Markdown
-      await bot.sendMessage(CHAT_ID,
-        `🎨 PROMPT PARA PORTADA (COPILOT)\n\nCopia y pega el texto del siguiente mensaje en Copilot Designer:\nhttps://copilot.microsoft.com/images/create\n\nUna vez generada la imagen, mándamela con /subir_portada`
-      )
-      await bot.sendMessage(CHAT_ID, `\`\`\`\n${String(promptContent)}\n\`\`\``, { parse_mode: 'Markdown' })
+      await bot.sendMessage(targetChatId, `🎨 <b>PROMPT PARA PORTADA (COPILOT)</b>\n\nCopia y pega el texto del siguiente mensaje en Copilot Designer:\nhttps://copilot.microsoft.com/images/create\n\nUna vez generada la imagen, mándamela con /subir_portada`, { parse_mode: 'HTML' })
+      await bot.sendMessage(targetChatId, `\`\`\`\n${String(promptContent)}\n\`\`\``, { parse_mode: 'Markdown' })
     } catch (err) {
       log('❌', `Error obteniendo prompt: ${err.message}`)
-      await bot.sendMessage(CHAT_ID, `⚠️ El prompt de portada no está disponible para este post. (Probablemente sea una Tendencia o no se subió a Drive).`)
+      await bot.sendMessage(targetChatId, `⚠️ El prompt de portada no está disponible para <code>${escapeHTML(slug)}</code>.\n\nUsa /generar_dia para generarlo con IA.`, { parse_mode: 'HTML' })
     }
+  }
+
+  // /prompt_portada — Enviar el prompt de Copilot
+  if (text === '/prompt_portada') {
+    await bot.obtenerPromptPortada(null, CHAT_ID)
     return
   }
 
