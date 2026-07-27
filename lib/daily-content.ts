@@ -12,6 +12,7 @@ export interface DailyContent {
   drive_video_url: string | null
   youtube_video_id: string | null
   calendar_event_id: string | null
+  copilot_prompt?: string | null
   created_at: string
   updated_at: string
 }

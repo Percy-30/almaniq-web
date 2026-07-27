@@ -537,13 +537,13 @@ Empezamos con el FOTOGRAMA 1`;
       }
     }
 
-    // Actualizar Supabase con el ID de Drive si se subió correctamente
-    if (driveFolderId) {
-      console.log('💾 Actualizando Supabase con el ID de Drive...')
-      await updateDailyContent(saved.id, {
-        drive_folder_id: driveFolderId
-      })
-    }
+    // Actualizar Supabase con el ID de Drive y el prompt de portada
+    const fullCopilotPrompt = (generated as any)._fullCopilotPrompt
+    console.log('💾 Actualizando Supabase con el ID de Drive y prompt de portada...')
+    await updateDailyContent(saved.id, {
+      drive_folder_id: driveFolderId || null,
+      copilot_prompt: fullCopilotPrompt || null
+    })
 
     console.log(`✅ Proceso completado exitosamente para el día: ${saved.date}`)
 

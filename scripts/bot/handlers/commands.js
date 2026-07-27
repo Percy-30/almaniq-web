@@ -332,19 +332,36 @@ Empezamos con el FOTOGRAMA 1`
     }
   }
   bot.obtenerPromptPortada = async function(targetSlug = null, targetChatId = CHAT_ID) {
-    const slug = targetSlug || state.TODAY
+    await state.syncActivePost()
+    const slug = targetSlug || state.getActiveSlug()
     await bot.sendMessage(targetChatId, `🔍 Buscando el prompt de portada para: <code>${escapeHTML(slug)}</code>...`, { parse_mode: 'HTML' })
     try {
-      // 1. Probar primero de forma local
-      const localPath = path.join(SCENES_BASE_DIR, slug, `00_prompt_portada_copilot_${slug}.txt`)
-      if (fs.existsSync(localPath)) {
-        const promptContent = fs.readFileSync(localPath, 'utf8')
+      // 1. Probar en Supabase primero (más rápido y directo)
+      const dbRes = await axios.get(
+        `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${encodeURIComponent(slug)}&limit=1`,
+        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      )
+      if (dbRes.data && dbRes.data[0] && dbRes.data[0].copilot_prompt) {
+        const promptContent = dbRes.data[0].copilot_prompt
         await bot.sendMessage(targetChatId, `🎨 <b>PROMPT PARA PORTADA (COPILOT)</b>\n\nCopia y pega el texto del siguiente mensaje en Copilot Designer:\nhttps://copilot.microsoft.com/images/create\n\nUna vez generada la imagen, mándamela con /subir_portada`, { parse_mode: 'HTML' })
         await bot.sendMessage(targetChatId, `\`\`\`\n${String(promptContent)}\n\`\`\``, { parse_mode: 'Markdown' })
         return
       }
 
-      // 2. Si no existe localmente, buscar en Drive
+      // 2. Probar archivos locales en SCENES_BASE_DIR
+      const dirPath = path.join(SCENES_BASE_DIR, slug)
+      if (fs.existsSync(dirPath)) {
+        const files = fs.readdirSync(dirPath)
+        const promptFile = files.find(f => f.includes('00_prompt_portada_copilot'))
+        if (promptFile) {
+          const promptContent = fs.readFileSync(path.join(dirPath, promptFile), 'utf8')
+          await bot.sendMessage(targetChatId, `🎨 <b>PROMPT PARA PORTADA (COPILOT)</b>\n\nCopia y pega el texto del siguiente mensaje en Copilot Designer:\nhttps://copilot.microsoft.com/images/create\n\nUna vez generada la imagen, mándamela con /subir_portada`, { parse_mode: 'HTML' })
+          await bot.sendMessage(targetChatId, `\`\`\`\n${String(promptContent)}\n\`\`\``, { parse_mode: 'Markdown' })
+          return
+        }
+      }
+
+      // 3. Si no existe localmente, buscar en Drive
       const { google } = require('googleapis')
       const oauth2 = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)
       oauth2.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN })
@@ -1410,9 +1427,22 @@ Empezamos con el FOTOGRAMA 1`
   }
 
   // ── Almaniq Comandos ────────────────────────────────────
-  if (text === '/tendencias_hoy') {
-    await bot.sendMessage(CHAT_ID, '🔍 Buscando tendencias de hoy...');
+  if (text === '/tendencias_hoy' || text === '/opciones_hoy') {
+    await bot.sendMessage(CHAT_ID, '🔍 Buscando catálogo de efemérides y tendencias de hoy...');
     try {
+      // 1. Obtener Efeméride Histórica de hoy
+      let ephemTitle = 'Efeméride Histórica del Día';
+      try {
+        const ephemRes = await axios.get(
+          `${SUPABASE_URL}/rest/v1/ephemerides?display_date=eq.${state.TODAY}&limit=1`,
+          { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+        );
+        if (ephemRes.data && ephemRes.data[0]) {
+          ephemTitle = `${ephemRes.data[0].historical_year || ''}: ${ephemRes.data[0].event}`.trim();
+        }
+      } catch (e) {}
+
+      // 2. Obtener tendencias aprobadas y pendientes
       const pendingRes = await axios.get(
         `${SUPABASE_URL}/rest/v1/trends?status=eq.pending&limit=15`,
         { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
@@ -1424,29 +1454,31 @@ Empezamos con el FOTOGRAMA 1`
         { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
       );
       
-      // Ordenar por score de originalidad descendente y filtrar vacías
       const approvedTrends = (approvedRes.data || [])
         .filter(t => t.trends && t.trends.status === 'approved')
         .sort((a, b) => (b.originality_score || 0) - (a.originality_score || 0))
-        .slice(0, 8); // Máximo 8 trends destacados
+        .slice(0, 8);
 
-      let msg = `📈 <b>Tendencias de hoy (Ordenadas por originalidad):</b>\n\n`;
-      msg += `✅ <b>Aprobadas (Selecciona el botón de abajo para generar):</b>\n`;
+      let msg = `🌟 <b>CATÁLOGO DE CONTENIDO DE HOY (${state.TODAY}):</b>\n\n`;
+      msg += `📜 <b>1. Efeméride Histórica:</b>\n<i>"${escapeHTML(ephemTitle)}"</i>\n\n`;
+      msg += `📈 <b>2. Tendencias Virales Curadas (Por Originalidad):</b>\n`;
       
-      const buttons = [];
+      const inlineKeyboard = [];
       
+      // Botón principal para Efeméride Histórica
+      inlineKeyboard.push([{ text: '📜 Generar Efeméride Histórica', callback_data: 'gen_ephem_today' }]);
+
+      const trendButtons = [];
       if (approvedTrends && approvedTrends.length) {
           approvedTrends.forEach((t, index) => {
               msg += `${index + 1}. <b>${escapeHTML(t.trends.topic)}</b> (Score: <code>${t.originality_score}</code>)\n`;
-              
-              // Agregar botón para este index
-              buttons.push({
-                text: `🚀 #${index + 1}`,
+              trendButtons.push({
+                text: `🚀 Trend #${index + 1}`,
                 callback_data: `gen_tr_${t.trend_id.substring(0, 36)}`
               });
           });
       } else {
-          msg += `Ninguna tendencia aprobada aún.\n`;
+          msg += `<i>No hay tendencias adicionales aprobadas aún.</i>\n`;
       }
       
       msg += `\n⏳ <b>Pendientes de curaduría:</b>\n`;
@@ -1458,12 +1490,9 @@ Empezamos con el FOTOGRAMA 1`
           msg += `No hay tendencias pendientes.\n`;
       }
       
-      // Organizar botones en filas de 4
-      const inlineKeyboard = [];
-      if (buttons.length > 0) {
-        for (let i = 0; i < buttons.length; i += 4) {
-          inlineKeyboard.push(buttons.slice(i, i + 4));
-        }
+      // Organizar botones de tendencias en filas de 2
+      for (let i = 0; i < trendButtons.length; i += 2) {
+          inlineKeyboard.push(trendButtons.slice(i, i + 2));
       }
 
       await bot.sendMessage(CHAT_ID, msg, {
