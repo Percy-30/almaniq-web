@@ -2,6 +2,7 @@
  * bot/services/groq.js — Funciones de IA con Groq
  */
 const { log } = require('../safe-action')
+const { withRetry } = require('../utils/retry')
 
 /** Generar descripción SEO para YouTube */
 async function generateYouTubeDescription(narrationText, postText) {
@@ -23,12 +24,16 @@ async function generateYouTubeDescription(narrationText, postText) {
       '- Longitud total: 800-1200 caracteres',
       '- NO uses emojis excesivos, mantén un tono profesional',
     ].join('\n')
-    const completion = await groq.chat.completions.create({
-      messages: [{ role: 'user', content: prompt }],
-      model: 'llama-3.3-70b-versatile',
-      temperature: 0.4,
-      max_tokens: 1500,
-    })
+
+    const completion = await withRetry(
+      () => groq.chat.completions.create({
+        messages: [{ role: 'user', content: prompt }],
+        model: 'llama-3.3-70b-versatile',
+        temperature: 0.4,
+        max_tokens: 1500,
+      }),
+      { name: 'Groq YouTube SEO' }
+    )
     const result = completion.choices[0]?.message?.content?.trim()
     if (!result || result.length < 100) throw new Error('Respuesta vacía')
     return result

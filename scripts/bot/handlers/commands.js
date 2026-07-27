@@ -22,6 +22,58 @@ async function safeSend(text, opts = {}) {
 
 module.exports = function registerCommands(bot) {
   globalBot = bot;
+  bot.mostrarPreview = async function(targetSlug = null, targetChatId = CHAT_ID) {
+    try {
+      await state.syncActivePost()
+      const slug = targetSlug || state.TODAY
+      const res = await axios.get(
+        `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${encodeURIComponent(slug)}&limit=1`,
+        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      )
+      
+      if (!res.data || res.data.length === 0) {
+        await bot.sendMessage(targetChatId, `⚠️ No se encontró contenido guardado para <code>${escapeHTML(slug)}</code>.`, { parse_mode: 'HTML' })
+        return
+      }
+
+      const item = res.data[0]
+      const ephemText = item.ephemeris_text || 'Sin texto'
+      const status = item.status || 'pendiente'
+      const postType = item.post_type || 'desconocido'
+      const socialText = item.social_media_post || (ephemText.substring(0, 300) + '...')
+      const scenesCount = Array.isArray(item.scenes) ? item.scenes.length : 0
+
+      let previewMsg = `👁️ <b>PREVIEW DE MODERACIÓN & CONTROL DE CALIDAD</b>\n\n` +
+        `📅 <b>Slug:</b> <code>${escapeHTML(slug)}</code>\n` +
+        `🏷️ <b>Tipo:</b> <i>${escapeHTML(postType)}</i> | <b>Estado:</b> <i>${escapeHTML(status)}</i>\n\n` +
+        `📝 <b>Resumen del Contenido (${scenesCount} escenas):</b>\n${escapeHTML(ephemText.substring(0, 250))}...\n\n` +
+        `📱 <b>Post Final para Redes Sociales:</b>\n<i>"${escapeHTML(socialText.substring(0, 350))}..."</i>\n\n` +
+        `🔍 Revisa el texto y asegúrate de que todo cumple con los estándares de Almaniq antes de dar la orden final de transmisión.`
+
+      const inlineKeyboard = [
+        [
+          { text: '🚀 Aprobar y Publicar Post (FB)', callback_data: 'confirm_publish_post' },
+          { text: '🎥 Publicar Video (9:16)', callback_data: 'confirm_publish_video' }
+        ],
+        [
+          { text: '🖼️ Ver Prompt Portada', callback_data: `prompt_portada_${slug}` },
+          { text: '📋 Ver Escenas', callback_data: `escenas_${slug}` }
+        ],
+        [
+          { text: '🗑️ Eliminar de Cola', callback_data: `del_post_${slug}` },
+          { text: '📊 Ver Cola Activa', callback_data: 'refresh_queue' }
+        ]
+      ]
+
+      await bot.sendMessage(targetChatId, previewMsg, {
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: inlineKeyboard }
+      })
+    } catch (err) {
+      await bot.sendMessage(targetChatId, `❌ Error generando preview: ${err.message}`)
+    }
+  }
+
   bot.mostrarCola = async function(targetChatId = CHAT_ID) {
     try {
       await state.syncActivePost()
@@ -718,6 +770,14 @@ Empezamos con el FOTOGRAMA 1`
     } catch (e) {
       await bot.sendMessage(CHAT_ID, `❌ Error al eliminar el post: ${e.message}`)
     }
+    return
+  }
+
+  // /preview o /vista_previa — Ver la tarjeta de moderación del post activo
+  if (text.startsWith('/preview') || text.startsWith('/vista_previa')) {
+    const parts = text.trim().split(' ')
+    const targetSlug = parts.length > 1 ? parts[1] : null
+    await bot.mostrarPreview(targetSlug)
     return
   }
 

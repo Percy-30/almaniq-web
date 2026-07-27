@@ -17,7 +17,7 @@ export async function GET(request: Request) {
   }
 
   // Leer code_verifier de las cookies (PKCE)
-  const cookieStore = cookies();
+  const cookieStore = await cookies();
   const code_verifier = cookieStore.get('tiktok_code_verifier')?.value;
 
   // No lo hacemos bloqueante si falla, pero TikTok podría rechazarlo si su API lo exige.

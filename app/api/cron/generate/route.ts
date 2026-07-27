@@ -547,9 +547,8 @@ Empezamos con el FOTOGRAMA 1`;
 
     // Marcar como error en Supabase para visibility
     try {
-      // Como esto es un error genérico, actualizar solo si ya existe la fila
       const { supabaseServer } = await import('@/lib/supabase-server')
-      await supabaseServer.from('daily_content').update({ status: 'generando' }).eq('id', contentId)
+      await supabaseServer.from('daily_content').update({ status: 'error' }).eq('date', today)
     } catch {}
 
     return NextResponse.json(
