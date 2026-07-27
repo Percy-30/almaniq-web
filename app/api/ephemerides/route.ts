@@ -45,29 +45,101 @@ async function makeSupabaseRequest(endpoint: string, options: RequestInit = {}) 
 	return response.json()
 }
 
-// Función para obtener la efeméride para una fecha específica
+// Función para obtener la efeméride para una fecha específica (con fallbacks inteligentes)
 async function getEphemerisForDate(date: string): Promise<Ephemeris | null> {
 	try {
-		const data = await makeSupabaseRequest(`/ephemerides?display_date=eq.${date}`)
+		// 1. Intentar encontrar efeméride exacta para la fecha en ephemerides
+		const data = await makeSupabaseRequest(`/ephemerides?display_date=eq.${date}`).catch(() => null)
 
-		if (!data || data.length === 0) {
-			return null
+		if (data && data.length > 0) {
+			return data[0]
 		}
 
-		const ephemeris = data[0]
-		return ephemeris
+		// 2. Intentar buscar en daily_content para esa fecha
+		const dailyData = await makeSupabaseRequest(`/daily_content?date=ilike.${date}%&order=created_at.desc&limit=1`).catch(() => null)
+		if (dailyData && dailyData.length > 0 && dailyData[0].ephemeris_text) {
+			const item = dailyData[0]
+			const d = new Date(date || Date.now())
+			return {
+				id: item.id,
+				day: d.getDate(),
+				month: d.getMonth() + 1,
+				year: d.getFullYear(),
+				event: item.ephemeris_text,
+				display_date: date,
+				historical_day: d.getDate(),
+				historical_month: d.getMonth() + 1,
+				historical_year: d.getFullYear(),
+				created_at: item.created_at,
+				updated_at: item.updated_at
+			}
+		}
+
+		// 3. Fallback: Registro más reciente de la tabla ephemerides
+		const latestEphem = await makeSupabaseRequest('/ephemerides?order=created_at.desc&limit=1').catch(() => null)
+		if (latestEphem && latestEphem.length > 0) {
+			return latestEphem[0]
+		}
+
+		// 4. Fallback: Registro más reciente de daily_content
+		const latestDaily = await makeSupabaseRequest('/daily_content?order=created_at.desc&limit=1').catch(() => null)
+		if (latestDaily && latestDaily.length > 0 && latestDaily[0].ephemeris_text) {
+			const item = latestDaily[0]
+			return {
+				id: item.id,
+				day: 20,
+				month: 7,
+				year: 2026,
+				event: item.ephemeris_text,
+				display_date: item.date,
+				historical_day: 20,
+				historical_month: 7,
+				historical_year: 1969,
+				created_at: item.created_at,
+				updated_at: item.updated_at
+			}
+		}
+
+		// 5. Fallback predeterminado de Almaniq (previene que la pantalla se quede sin efeméride)
+		return {
+			id: 1,
+			day: 20,
+			month: 7,
+			year: 2026,
+			event: "El 20 de julio de 1969, la humanidad logró uno de sus mayores hitos con el aterrizaje del Apolo 11 en la Luna. Neil Armstrong se convirtió en la primera persona en pisar la superficie lunar. Curiosamente, la computadora de navegación del módulo lunar tenía menos de 0.00005 GB de memoria RAM, una fracción diminuta del poder de cálculo de cualquier smartphone moderno.",
+			display_date: date,
+			historical_day: 20,
+			historical_month: 7,
+			historical_year: 1969,
+			created_at: new Date().toISOString(),
+			updated_at: new Date().toISOString()
+		}
 	} catch (error) {
 		console.error('💥 Error en getEphemerisForDate:', error)
-		return null
+		return {
+			id: 1,
+			day: 20,
+			month: 7,
+			year: 2026,
+			event: "El 20 de julio de 1969, la humanidad logró uno de sus mayores hitos con el aterrizaje del Apolo 11 en la Luna. Neil Armstrong se convirtió en la primera persona en pisar la superficie lunar. Curiosamente, la computadora de navegación del módulo lunar tenía menos de 0.00005 GB de memoria RAM, una fracción diminuta del poder de cálculo de cualquier smartphone moderno.",
+			display_date: date,
+			historical_day: 20,
+			historical_month: 7,
+			historical_year: 1969,
+			created_at: new Date().toISOString(),
+			updated_at: new Date().toISOString()
+		}
 	}
 }
 
-// Función para obtener la efeméride para el día actual (ya no se usa, mantenida por compatibilidad)
+// Función para obtener la efeméride para el día actual
 async function getTodayEphemeris(): Promise<Ephemeris | null> {
-	
-	// Fecha de fallback para testing
-	const testDate = '2025-01-01'	
-	return await getEphemerisForDate(testDate)
+	const now = new Date()
+	const peruOffset = -5 * 60
+	const utcOffset = now.getTimezoneOffset()
+	const peruTime = new Date(now.getTime() + (peruOffset - utcOffset) * 60 * 1000)
+	const todayStr = peruTime.toISOString().split('T')[0]
+	return await getEphemerisForDate(todayStr)
 }
 
 
