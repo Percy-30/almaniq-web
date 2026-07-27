@@ -391,6 +391,86 @@ Empezamos con el FOTOGRAMA 1`
       await bot.sendMessage(targetChatId, `⚠️ El prompt de portada no está disponible para <code>${escapeHTML(slug)}</code>.\n\nUsa /generar_dia para generarlo con IA.`, { parse_mode: 'HTML' })
     }
   }
+
+  bot.mostrarCatalogo = async function(targetChatId = CHAT_ID) {
+    const calendarDate = state.TODAY.split('_')[0]
+    await bot.sendMessage(targetChatId, `🔍 Buscando catálogo de efemérides y tendencias de hoy (<code>${calendarDate}</code>)...`, { parse_mode: 'HTML' });
+    try {
+      // 1. Obtener Efeméride Histórica de hoy (usando solo la fecha YYYY-MM-DD)
+      let ephemTitle = 'Efeméride Histórica del Día';
+      try {
+        const ephemRes = await axios.get(
+          `${SUPABASE_URL}/rest/v1/ephemerides?display_date=eq.${calendarDate}&limit=1`,
+          { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+        );
+        if (ephemRes.data && ephemRes.data[0]) {
+          const ephem = ephemRes.data[0];
+          ephemTitle = `${ephem.historical_year || ''}: ${ephem.event}`.trim();
+        }
+      } catch (e) {}
+
+      // 2. Obtener tendencias aprobadas y pendientes
+      const pendingRes = await axios.get(
+        `${SUPABASE_URL}/rest/v1/trends?status=eq.pending&limit=15`,
+        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      );
+      const pendingTrends = pendingRes.data || [];
+      
+      const approvedRes = await axios.get(
+        `${SUPABASE_URL}/rest/v1/trend_curation?select=*,trends(*)&safety_flag=eq.false`,
+        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      );
+      
+      const approvedTrends = (approvedRes.data || [])
+        .filter(t => t.trends && t.trends.status === 'approved')
+        .sort((a, b) => (b.originality_score || 0) - (a.originality_score || 0))
+        .slice(0, 8);
+
+      let msg = `🌟 <b>CATÁLOGO Y SELECCIÓN DE CONTENIDO (${calendarDate}):</b>\n\n`;
+      msg += `📜 <b>1. Efeméride Histórica:</b>\n<i>"${escapeHTML(ephemTitle)}"</i>\n\n`;
+      msg += `📈 <b>2. Tendencias Virales Curadas (Por Originalidad):</b>\n`;
+      
+      const inlineKeyboard = [];
+      
+      // Botón principal para Efeméride Histórica
+      inlineKeyboard.push([{ text: '📜 Generar Efeméride Histórica', callback_data: 'gen_ephem_today' }]);
+
+      const trendButtons = [];
+      if (approvedTrends && approvedTrends.length) {
+          approvedTrends.forEach((t, index) => {
+              msg += `${index + 1}. <b>${escapeHTML(t.trends.topic)}</b> (Score: <code>${t.originality_score}</code>)\n`;
+              trendButtons.push({
+                text: `🚀 Trend #${index + 1}`,
+                callback_data: `gen_tr_${t.trend_id.substring(0, 36)}`
+              });
+          });
+      } else {
+          msg += `<i>No hay tendencias adicionales aprobadas aún.</i>\n`;
+      }
+      
+      msg += `\n⏳ <b>Pendientes de curaduría:</b>\n`;
+      if (pendingTrends && pendingTrends.length) {
+          pendingTrends.forEach(t => {
+              msg += `- ${escapeHTML(t.topic)} [${escapeHTML(t.source)}]\n`;
+          });
+      } else {
+          msg += `No hay tendencias pendientes.\n`;
+      }
+      
+      // Organizar botones de tendencias en filas de 2
+      for (let i = 0; i < trendButtons.length; i += 2) {
+          inlineKeyboard.push(trendButtons.slice(i, i + 2));
+      }
+
+      await bot.sendMessage(targetChatId, msg, {
+        parse_mode: 'HTML',
+        reply_markup: inlineKeyboard.length > 0 ? { inline_keyboard: inlineKeyboard } : undefined
+      });
+    } catch(err) {
+      await bot.sendMessage(targetChatId, '❌ Error obteniendo catálogo de tendencias: ' + err.message);
+    }
+  }
+
   bot.on('message', async (msg) => {
     log('📩', `Mensaje recibido de Chat ID: ${msg.chat.id} (Esperado CHAT_ID: ${CHAT_ID}). Texto: "${msg.text || ''}"`)
     if (msg.chat.id !== CHAT_ID) return;
@@ -404,10 +484,12 @@ Empezamos con el FOTOGRAMA 1`
   if (text === '/start' || text === '/ayuda') {
     await bot.sendMessage(CHAT_ID,
       `🤖 *Bot Almaniq activo!*\n\n` +
-      `*Comandos disponibles (Almaniq):*\n` +
-      `🚀 */generar_dia* — Generar contenido del día (Tendencia o Efeméride)\n` +
+      `*Comandos principales (Almaniq):*\n` +
+      `🚀 */generar_dia* (o */tendencias_hoy*) — Ver catálogo y seleccionar qué generar\n` +
+      `👁️ */preview* — Vista previa interactiva y moderación del post\n` +
       `📊 */cola* — Ver la cola de producción (posts en espera)\n` +
-      `📈 */tendencias_hoy* — Muestra tendencias y su score\n` +
+      `✍️ */agregar_tendencia_manual [txt]* — Añade tendencia manual\n` +
+      `⚠️ */estado_disclosure* — Verifica disclosure de IA\n\n` +
       `✍️ */agregar_tendencia_manual [txt]* — Añade tendencia manual\n` +
       `⚠️ */estado_disclosure* — Verifica disclosure de IA\n\n` +
       `*Comandos clásicos (Video/Audio):*\n` +
@@ -1430,85 +1512,6 @@ Empezamos con el FOTOGRAMA 1`
     state.pendingUploadMode = 'portada'
     await bot.sendMessage(CHAT_ID, `🖼️ *Modo: Subir PORTADA activado*\n\nEnvíame la imagen que generaste en Copilot (asegúrate de enviarla como FOTO/IMAGEN, no como archivo).\nReemplazará la portada generada automáticamente para los posts de hoy.`, { parse_mode: 'Markdown' })
     return
-  }
-
-  bot.mostrarCatalogo = async function(targetChatId = CHAT_ID) {
-    const calendarDate = state.TODAY.split('_')[0]
-    await bot.sendMessage(targetChatId, `🔍 Buscando catálogo de efemérides y tendencias de hoy (<code>${calendarDate}</code>)...`, { parse_mode: 'HTML' });
-    try {
-      // 1. Obtener Efeméride Histórica de hoy (usando solo la fecha YYYY-MM-DD)
-      let ephemTitle = 'Efeméride Histórica del Día';
-      try {
-        const ephemRes = await axios.get(
-          `${SUPABASE_URL}/rest/v1/ephemerides?display_date=eq.${calendarDate}&limit=1`,
-          { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
-        );
-        if (ephemRes.data && ephemRes.data[0]) {
-          const ephem = ephemRes.data[0];
-          ephemTitle = `${ephem.historical_year || ''}: ${ephem.event}`.trim();
-        }
-      } catch (e) {}
-
-      // 2. Obtener tendencias aprobadas y pendientes
-      const pendingRes = await axios.get(
-        `${SUPABASE_URL}/rest/v1/trends?status=eq.pending&limit=15`,
-        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
-      );
-      const pendingTrends = pendingRes.data || [];
-      
-      const approvedRes = await axios.get(
-        `${SUPABASE_URL}/rest/v1/trend_curation?select=*,trends(*)&safety_flag=eq.false`,
-        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
-      );
-      
-      const approvedTrends = (approvedRes.data || [])
-        .filter(t => t.trends && t.trends.status === 'approved')
-        .sort((a, b) => (b.originality_score || 0) - (a.originality_score || 0))
-        .slice(0, 8);
-
-      let msg = `🌟 <b>CATÁLOGO Y SELECCIÓN DE CONTENIDO (${calendarDate}):</b>\n\n`;
-      msg += `📜 <b>1. Efeméride Histórica:</b>\n<i>"${escapeHTML(ephemTitle)}"</i>\n\n`;
-      msg += `📈 <b>2. Tendencias Virales Curadas (Por Originalidad):</b>\n`;
-      
-      const inlineKeyboard = [];
-      
-      // Botón principal para Efeméride Histórica
-      inlineKeyboard.push([{ text: '📜 Generar Efeméride Histórica', callback_data: 'gen_ephem_today' }]);
-
-      const trendButtons = [];
-      if (approvedTrends && approvedTrends.length) {
-          approvedTrends.forEach((t, index) => {
-              msg += `${index + 1}. <b>${escapeHTML(t.trends.topic)}</b> (Score: <code>${t.originality_score}</code>)\n`;
-              trendButtons.push({
-                text: `🚀 Trend #${index + 1}`,
-                callback_data: `gen_tr_${t.trend_id.substring(0, 36)}`
-              });
-          });
-      } else {
-          msg += `<i>No hay tendencias adicionales aprobadas aún.</i>\n`;
-      }
-      
-      msg += `\n⏳ <b>Pendientes de curaduría:</b>\n`;
-      if (pendingTrends && pendingTrends.length) {
-          pendingTrends.forEach(t => {
-              msg += `- ${escapeHTML(t.topic)} [${escapeHTML(t.source)}]\n`;
-          });
-      } else {
-          msg += `No hay tendencias pendientes.\n`;
-      }
-      
-      // Organizar botones de tendencias en filas de 2
-      for (let i = 0; i < trendButtons.length; i += 2) {
-          inlineKeyboard.push(trendButtons.slice(i, i + 2));
-      }
-
-      await bot.sendMessage(targetChatId, msg, {
-        parse_mode: 'HTML',
-        reply_markup: inlineKeyboard.length > 0 ? { inline_keyboard: inlineKeyboard } : undefined
-      });
-    } catch(err) {
-      await bot.sendMessage(targetChatId, '❌ Error obteniendo catálogo de tendencias: ' + err.message);
-    }
   }
 
   // ── Almaniq Comandos ────────────────────────────────────
