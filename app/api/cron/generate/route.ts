@@ -207,10 +207,22 @@ export async function POST(request: NextRequest) {
         .substring(0, 20); // Máximo 20 caracteres
     }
 
-    console.log(`📅 Fecha a usar: ${historicalDateStr}`)
-    console.log(`📖 Tema (Tendencia/Efeméride): ${topicText.substring(0, 100)}...`)
+    // Deduplicación inteligente: si ya existe un post hoy con el mismo tema/efeméride, reutilizarlo
+    if (!existingTargetPost && rawEventText) {
+      const { data: duplicateCheck } = await supabaseServer
+        .from('daily_content')
+        .select('*')
+        .like('date', `${today}_%`)
+        .ilike('ephemeris_text', `%${rawEventText.substring(0, 25)}%`)
+        .maybeSingle()
 
-    // Usar el slug del post existente si fue seleccionado, o crear uno nuevo
+      if (duplicateCheck) {
+        existingTargetPost = duplicateCheck
+        console.log(`⚠️ Post duplicado detectado (${duplicateCheck.date}). Reutilizando registro existente...`)
+      }
+    }
+
+    // Usar el slug del post existente si fue seleccionado o encontrado, o crear uno nuevo
     const uniqueSlug = existingTargetPost ? existingTargetPost.date : `${today}_${slugTopic || 'post'}_${Date.now().toString().slice(-3)}`;
 
     let contentId = existingTargetPost ? existingTargetPost.id : null;
