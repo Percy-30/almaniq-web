@@ -162,9 +162,14 @@ module.exports = function registerCommands(bot) {
             textAudio += '\n'
           })
 
-          metaAIPromptText = `Dale, historia de efeméride del día ${historicalDateStr} - ${truncateAtWord(ephemerisTitleMatch, 110)}
+          const isTrend = record.date && (record.date.includes('_') || record.post_type === 'trend')
+          const metaHeader = isTrend
+            ? `Dale, historia detrás de la tendencia de hoy: ${truncateAtWord(ephemerisTitleMatch, 110)}`
+            : `Dale, historia de la efeméride del día ${historicalDateStr} - ${truncateAtWord(ephemerisTitleMatch, 110)}`
 
-Hazme 25 fotogramas animados sobre la efeméride de hoy.
+          metaAIPromptText = `${metaHeader}
+
+Hazme 25 fotogramas animados sobre la historia de hoy.
 Estructura:
 Escena 1: Orígenes/Contexto - 5 fotogramas
 Escena 2: Desarrollo/Historia - 5 fotogramas  

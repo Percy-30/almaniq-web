@@ -388,7 +388,7 @@ export async function POST(request: NextRequest) {
         const subtit     = copilotVars.subtitulo        || truncateAtWord(rawEventText, 200)
         const elemVisual = copilotVars.elemento_visual  || truncateAtWord(ephemerisTitleMatch, 100)
 
-        const fullCopilotPrompt = `Diseño tecnológico futurista estilo cyberpunk premium, miniatura profesional de YouTube, formato panorámico 16:9.
+        const fullCopilotPrompt = `Diseño profesional cinematográfico estilo Almaniq, miniatura destacada de YouTube y redes, formato panorámico 16:9.
 
 MANTENER SIEMPRE LA MISMA IDENTIDAD VISUAL DE LA MARCA "Almaniq".
 
@@ -396,13 +396,13 @@ MANTENER SIEMPRE LA MISMA IDENTIDAD VISUAL DE LA MARCA "Almaniq".
 CABECERA FIJA
 
 En la parte superior una terminal futurista mostrando:
-user@atpdev:~$ ./code-history --day
+user@atpdev:~$ ./almaniq --today
 
 Debajo un gran título principal:
 Almaniq
 
 Subtítulo:
-Descubre la historia de la programación y tecnología día a día
+Descubre las mejores historias, curiosidades y tendencias día a día
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 CONTENIDO VARIABLE
@@ -419,8 +419,8 @@ ${elemVisual}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 COMPOSICIÓN VISUAL
 
-Mostrar en estilo cyberpunk el tema: ${tituloMain}
-Retrato o elementos realistas y cinematográficos con iluminación neón azul y naranja.
+Mostrar un arte cinematográfico hiperrealista adecuado al tema real (${postType === 'trend' ? 'Noticia de Última Hora / Tendencia Global' : 'Acontecimiento Histórico y Curiosidad'}): ${tituloMain}
+Composición visual limpia y cinematográfica con iluminación dramática y profesional.
 Todo el texto en español neutro, perfectamente legible.
 
 Fecha actual: ${formattedDate}
@@ -437,10 +437,14 @@ Fecha actual: ${formattedDate}
            await uploadFileToDrive(Buffer.from(generated.social_media_post, 'utf-8'), `05_social_media_post_${today}.txt`, 'text/plain', driveFolderId)
         }
 
-        // === NUEVO: Generar y Subir Prompt Maestro para Meta AI ===
-        const metaAIPrompt = `Dale, historia de efeméride del día ${historicalDateStr} - ${truncateAtWord(ephemerisTitleMatch, 110)}
+        // === Generar y Subir Prompt Maestro para Meta AI ===
+        const metaHeader = postType === 'trend'
+          ? `Dale, historia detrás de la tendencia de hoy: ${truncateAtWord(ephemerisTitleMatch, 110)}`
+          : `Dale, historia de la efeméride del día ${historicalDateStr} - ${truncateAtWord(ephemerisTitleMatch, 110)}`;
 
-Hazme 25 fotogramas animados sobre la efeméride de hoy.
+        const metaAIPrompt = `${metaHeader}
+
+Hazme 25 fotogramas animados sobre la historia de hoy.
 Estructura:
 Escena 1: Orígenes/Contexto - 5 fotogramas
 Escena 2: Desarrollo/Historia - 5 fotogramas  

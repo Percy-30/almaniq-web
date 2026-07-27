@@ -116,7 +116,6 @@ async function generateProfessionalPost(fechaHistorica, eventoTexto) {
     temperature: 0.5,
     max_tokens: 1800,
   })
-  const result = completion.choices[0]?.message?.content?.trim()
   if (!result || result.length < 100) throw new Error('Respuesta vacía de Groq')
   return result
 }
@@ -125,22 +124,22 @@ async function generateProfessionalPost(fechaHistorica, eventoTexto) {
 async function generateShortsPrompts(fechaHistorica, tituloEfem, descEfem) {
   const Groq = require('groq-sdk')
   const groq = new Groq({ apiKey: process.env.GROQ_API_KEY })
-  const prompt = `Genera un video documental cinematográfico dividido en 3 escenas consecutivas.
+  const prompt = `Genera un video documental cinematográfico dividido en 3 escenas consecutivas adaptado específicamente al tema del evento.
 
 IMPORTANTE:
-- Estilo documental histórico tecnológico.
-- Sin mostrar ni recrear personas reales identificables.
-- Si existe una persona asociada a la efeméride, representarla de manera genérica: "investigador", "programador", "ingeniero", "científico" o "equipo de desarrollo".
-- Narración exclusivamente en español.
-- Calidad cinematográfica ultra realista.
+- Estilo documental cinematográfico ultra realista adaptado al contexto real del tema (historia, noticias, política, deportes, ciencia o cultura popular).
+- ADAPTA EL ENTORNO Y ELEMENTOS VISUALES AL TEMA REAL. (Ejemplo: si es deporte, muestra un estadio o cancha; si es historia/guerra, el contexto histórico real; si es política/noticias, una sala de prensa o ciudad; si es ciencia/tecnología, laboratorios o equipos).
+- NO obligues a mostrar elementos informáticos a menos que el tema sea de tecnología.
+- Representar a los involucrados con elegancia y realismo cinematográfico documental.
+- Narración exclusivamente en español neutro y atractivo.
 - Mantener coherencia visual entre las 3 escenas.
 - Duración de cada escena: 8 segundos.
 
 ==================================================
-DATOS DE LA EFEMÉRIDE
+DATOS DEL TEMA / EFEMÉRIDE
 ==================================================
 
-FECHA:
+FECHA/CONTEXTO:
 ${fechaHistorica}
 
 TÍTULO:
@@ -149,31 +148,25 @@ ${tituloEfem}
 DESCRIPCIÓN:
 ${descEfem}
 
-IMPACTO:
-Avance clave en la historia tecnológica.
-
 ==================================================
 ESCENA 1 - EL CONTEXTO
 ==================================================
 
-Technology documentary film, [LUGAR APROXIMADO DE LA EFEMERIDE], [AÑO APROXIMADO].
+Cinematic documentary film, [LUGAR Y AÑO O CONTEXTO REAL DEL TEMA].
 
-Mostrar el contexto histórico y tecnológico de la época relacionado con la efeméride. Equipos, oficinas, laboratorios, centros de datos, computadoras, redes o tecnologías relevantes al acontecimiento. Ambiente auténtico de la época. Cinematic lighting. Ultra realistic. High detail. Documentary style.
+Mostrar el contexto y origen del acontecimiento. Ambiente auténtico del lugar o época. Cinematic lighting. Ultra realistic. High detail. Documentary style.
 
 CAMERA:
-Slow cinematic push-in revealing the environment and technological context.
+Slow cinematic push-in revealing the environment and context.
 
 SOUND FX:
 Ambience related to the scene.
-Equipment sounds.
-Environmental sounds appropriate to the location.
 
 MUSIC:
-Inspirational technology documentary soundtrack.
-Soft ambient synth pads.
+Inspirational documentary soundtrack.
 
 NARRATION (Spanish):
-"${fechaHistorica}. [INTRODUCCIÓN DEL CONTEXTO Y PROBLEMA O SITUACIÓN QUE DIO ORIGEN A LA EFEMÉRIDE.]"
+"${fechaHistorica}. [INTRODUCCIÓN DEL CONTEXTO Y LA SITUACIÓN QUE DIO ORIGEN AL TEMA.]"
 
 Duration: 8 seconds.
 
@@ -181,24 +174,21 @@ Duration: 8 seconds.
 ESCENA 2 - EL ACONTECIMIENTO
 ==================================================
 
-Technology documentary film.
+Cinematic documentary film.
 
-Mostrar visualmente el desarrollo, lanzamiento, descubrimiento, creación o evento principal relacionado con la efeméride. Interfaces, sistemas, documentación, código, hardware, prototipos, comunicaciones o elementos asociados. Estilo documental tecnológico. Ultra realistic.
+Mostrar visualmente el desarrollo del suceso o acontecimiento principal de forma impactante y realista.
 
 CAMERA:
-Tracking shot highlighting the key technological development.
+Tracking shot highlighting the key development.
 
 SOUND FX:
-Typing sounds.
-Electronic signals.
-Technology ambience.
+Environmental and event sounds.
 
 MUSIC:
-Motivational technology documentary soundtrack.
-Rising synth atmosphere.
+Rising tension or motivational documentary soundtrack.
 
 NARRATION (Spanish):
-"[EXPLICACIÓN DEL ACONTECIMIENTO PRINCIPAL. QUÉ OCURRIÓ, QUIÉN O QUÉ ORGANIZACIÓN PARTICIPÓ Y POR QUÉ FUE IMPORTANTE.]"
+"[EXPLICACIÓN DEL ACONTECIMIENTO PRINCIPAL Y LO MÁS IMPACTANTE DE LA HISTORIA.]"
 
 Duration: 8 seconds.
 
@@ -206,35 +196,32 @@ Duration: 8 seconds.
 ESCENA 3 - EL IMPACTO
 ==================================================
 
-Technology documentary film.
+Cinematic documentary film.
 
-Visualización del impacto global de la efeméride. Redes digitales, dispositivos modernos, centros de datos, usuarios, industrias o tecnologías actuales relacionadas con el acontecimiento. Escala global. Cinematic documentary style. Ultra detailed.
+Visualización del impacto y trascendencia del evento en la actualidad o la sociedad.
 
 CAMERA:
-Epic zoom-out showing the worldwide influence and legacy of the event.
+Epic zoom-out showing the influence and legacy.
 
 SOUND FX:
-Digital connection sounds.
-Modern technology ambience.
-Subtle electronic pulses.
+Modern ambience or subtle orchestral/electronic pulses.
 
 MUSIC:
-Epic inspirational technology documentary soundtrack.
-Cinematic orchestral finale.
+Cinematic finale soundtrack.
 
 NARRATION (Spanish):
-"[EXPLICACIÓN DEL IMPACTO HISTÓRICO Y CÓMO ESTA EFEMÉRIDE INFLUYE EN EL PRESENTE.]"
+"[EXPLICACIÓN DEL IMPACTO FINAL Y CÓMO ESTA HISTORIA PERMANECE HASTA HOY.]"
 
 Duration: 8 seconds.
 
 === INSTRUCCIÓN FINAL OBLIGATORIA ===
-1. MANTÉN LA ESTRUCTURA ORIGINAL EXACTA AL 100%. Por cada escena, debes devolver TODOS los campos tal como te los pasé: la descripción visual inicial, CAMERA, SOUND FX, MUSIC, NARRATION y Duration. NO RESUMAS la escena en un solo párrafo.
+1. MANTÉN LA ESTRUCTURA ORIGINAL EXACTA AL 100%. Por cada escena, debes devolver TODOS los campos tal como te los pasé: la descripción visual inicial, CAMERA, SOUND FX, MUSIC, NARRATION y Duration.
 2. Devuelve ÚNICAMENTE el texto de las 3 escenas rellenadas con la información correspondiente.
 3. Debes separar cada escena con este texto exacto (incluyendo los pipes): |||ESCENA|||
 
 Ejemplo de salida esperada:
 ESCENA 1
-Technology documentary film, [LUGAR], [AÑO]...
+Cinematic documentary film, [LUGAR], [AÑO]...
 CAMERA: ...
 SOUND FX: ...
 MUSIC: ...
