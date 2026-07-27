@@ -50,7 +50,7 @@ export default function LoginPage() {
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-violet-500 to-cyan-500 flex items-center justify-center text-3xl mx-auto mb-4 shadow-xl shadow-violet-500/25">
               🎬
             </div>
-            <h1 className="text-xl font-bold text-white mb-1">Code History Daily</h1>
+            <h1 className="text-xl font-bold text-white mb-1">Almaniq Web</h1>
             <p className="text-white/40 text-sm">Panel de automatización</p>
           </div>
 

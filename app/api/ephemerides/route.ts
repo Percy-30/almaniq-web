@@ -1,14 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 
 // Configuración de Supabase desde variables de entorno del servidor
-const SUPABASE_URL = process.env.SUPABASE_URL
-const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_ANON_KEY
-
-
-
-if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) {
-	throw new Error('Faltan las variables de entorno SUPABASE_URL y/o SUPABASE_SERVICE_KEY')
-}
+const SUPABASE_URL = process.env.SUPABASE_URL || 'https://placeholder.supabase.co'
+const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_ANON_KEY || 'placeholder-key'
 
 // Tipo para la tabla ephemerides
 export interface Ephemeris {

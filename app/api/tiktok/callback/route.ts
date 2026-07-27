@@ -27,7 +27,8 @@ export async function GET(request: Request) {
 
   const TIKTOK_CLIENT_KEY = process.env.TIKTOK_CLIENT_KEY;
   const TIKTOK_CLIENT_SECRET = process.env.TIKTOK_CLIENT_SECRET;
-  const REDIRECT_URI = `https://code-history-day-web-alpha.vercel.app/api/tiktok/callback`;
+  const baseUrl = process.env.NEXTAUTH_URL || 'https://almaniq-web.vercel.app';
+  const REDIRECT_URI = process.env.TIKTOK_REDIRECT_URI || `${baseUrl}/api/tiktok/callback`;
   const SUPABASE_URL = process.env.SUPABASE_URL;
   const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
 
@@ -92,7 +93,8 @@ export async function GET(request: Request) {
     const response = new NextResponse(`
       <html>
         <head>
-          <title>Autenticación Exitosa</title>
+          <meta charset="utf-8">
+          <title>Almaniq | TikTok Conectado Exitosamente</title>
           <style>
             body { font-family: system-ui, sans-serif; text-align: center; margin-top: 50px; background-color: #000; color: #fff; }
             .box { background: #111; padding: 30px; border-radius: 12px; display: inline-block; border: 1px solid #333; }
@@ -101,14 +103,14 @@ export async function GET(request: Request) {
         </head>
         <body>
           <div class="box">
-            <h1>✅ ¡TikTok Conectado Exitosamente!</h1>
-            <p>El bot ya tiene los permisos necesarios y guardó el token en la base de datos.</p>
-            <p>Ahora puedes volver a Telegram y el bot usará este token y lo renovará automáticamente.</p>
+            <h1>✅ ¡TikTok Conectado Exitosamente a Almaniq!</h1>
+            <p>El token de acceso se ha guardado y configurado exitosamente en la base de datos.</p>
+            <p>La plataforma y el bot renovarán los permisos de publicación de forma automática e indefinida.</p>
           </div>
         </body>
       </html>
     `, {
-      headers: { 'Content-Type': 'text/html' }
+      headers: { 'Content-Type': 'text/html; charset=utf-8' }
     });
 
     // Limpiar la cookie del verifier

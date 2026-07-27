@@ -86,8 +86,8 @@ export default function StudioLayout({ children }: { children: React.ReactNode }
                 🎬
               </div>
               <div>
-                <div className="text-sm font-bold text-white leading-tight">Code History</div>
-                <div className="text-[10px] text-white/40 font-medium tracking-wider uppercase">Daily Studio</div>
+                <div className="text-sm font-bold text-white leading-tight">Almaniq</div>
+                <div className="text-[10px] text-white/40 font-medium tracking-wider uppercase">Studio</div>
               </div>
             </div>
           </div>

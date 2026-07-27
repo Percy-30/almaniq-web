@@ -1,7 +1,7 @@
 import { Groq } from 'groq-sdk';
 
 const groq = new Groq({
-  apiKey: process.env.GROQ_API_KEY,
+  apiKey: process.env.GROQ_API_KEY || 'placeholder_groq_key_for_build',
 });
 
 export async function evaluateContentSafety(topic: string, source: string): Promise<{
@@ -38,7 +38,7 @@ export async function evaluateContentSafety(topic: string, source: string): Prom
   try {
     const completion = await groq.chat.completions.create({
       messages: [{ role: 'user', content: prompt }],
-      model: 'llama-3.3-70b-versatile',
+      model: 'llama-3.1-8b-instant',
       response_format: { type: 'json_object' }
     });
 

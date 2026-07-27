@@ -9,11 +9,11 @@ export async function GET(req: NextRequest) {
 
     // Leer parámetros de la URL
     const dateStr = searchParams.get('date') || '6 de julio de 2026'
-    const title = searchParams.get('title') || 'CodeHistory Daily'
-    const subtitle = searchParams.get('subtitle') || 'Descubre la historia de la programación día a día'
+    const title = searchParams.get('title') || 'Almaniq'
+    const subtitle = searchParams.get('subtitle') || 'Curiosidades, Historia y Tendencias Globales'
     const ephemerisDate = searchParams.get('ephemerisDate') || '6 de julio de 1995'
-    const ephemerisTitle = searchParams.get('ephemerisTitle') || 'IBM compra Lotus'
-    const ephemerisDesc = searchParams.get('ephemerisDesc') || 'La mayor adquisición de una empresa de software'
+    const ephemerisTitle = searchParams.get('ephemerisTitle') || 'Evento Histórico'
+    const ephemerisDesc = searchParams.get('ephemerisDesc') || 'Una historia fascinante del canal Almaniq'
     
     // Fallback background image (placeholder) si no se provee
     const bgUrl = searchParams.get('bg_url') || 'https://images.unsplash.com/photo-1550751827-4bd374c3f58b?w=1200&q=80'
@@ -48,7 +48,7 @@ export async function GET(req: NextRequest) {
             }}
           />
 
-          {/* Contenido Principal (con z-index por así decirlo, aunque Satori usa orden de renderizado) */}
+          {/* Contenido Principal */}
           <div
             style={{
               display: 'flex',
@@ -70,7 +70,7 @@ export async function GET(req: NextRequest) {
                   textShadow: '0 0 10px rgba(74, 222, 128, 0.5)',
                 }}
               >
-                user@atpdev:~$ ./code-history --day
+                user@atpdev:~$ ./almaniq --today
               </div>
             </div>
 

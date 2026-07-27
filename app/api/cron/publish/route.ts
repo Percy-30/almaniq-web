@@ -75,13 +75,13 @@ export async function GET(request: NextRequest) {
       }
 
       // Datos comunes del video
-      const videoTitle = `¿Sabías esto? Code History Daily ${item.date} #Shorts`
+      const videoTitle = `¿Sabías esto? Almaniq ${item.date} #Shorts`
       const videoDescription = [
-        `📅 #CodeHistoryDaily - ${item.date}`,
+        `📅 #Almaniq - ${item.date}`,
         '',
-        'Efemérides de programación y tecnología. ¡Suscríbete para aprender un poco de historia tech cada día!',
+        'Curiosidades, efemérides e historias fascinantes. ¡Suscríbete para descubrir algo nuevo cada día!',
         '',
-        '#Programación #Historia #Tech #Shorts #TikTok #CodeHistory',
+        '#Almaniq #Curiosidades #Historia #Shorts #TikTok #Tendencias',
       ].join('\n')
 
       const platformResults: Record<string, unknown> = {}

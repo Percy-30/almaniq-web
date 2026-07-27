@@ -1,0 +1,9 @@
+node_modules
+.next
+*.mp4
+*.mp3
+*.log
+flow.png
+*.zip
+scripts/.wwebjs_auth
+scripts/downloads

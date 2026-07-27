@@ -73,7 +73,7 @@ export async function GET(request: NextRequest) {
             // Crear evento en Google Calendar
             try {
               const calEvent = await createCalendarEvent(
-                `📹 Video listo: Code History ${item.date}`,
+                `📹 Video listo: Almaniq ${item.date}`,
                 `El video para la efeméride del ${item.date} está listo en Google Drive.\n\nLink: ${video.webViewLink}`,
                 item.date,
                 calendarId

@@ -1,12 +1,12 @@
 import type { Metadata } from 'next'
 
 export const metadata: Metadata = {
-  title: 'Política de Privacidad — Code History Daily',
-  description: 'Política de privacidad y tratamiento de datos de Code History Daily.',
+  title: 'Política de Privacidad — Almaniq Web',
+  description: 'Política de privacidad y tratamiento de datos de Almaniq Web.',
 }
 
 export default function PrivacyPage() {
-  const lastUpdated = '2026-07-06'
+  const lastUpdated = '2026-07-25'
 
   return (
     <main className="min-h-screen bg-[#080b12] text-white" style={{ fontFamily: "'Inter', sans-serif" }}>
@@ -24,20 +24,20 @@ export default function PrivacyPage() {
           <section>
             <h2 className="text-xl font-semibold text-white mb-3">1. Responsable del Tratamiento</h2>
             <p>
-              Code History Daily, operado por ATP Dev, es el responsable del tratamiento de los datos
+              Almaniq Web, operado por ATP Dev, es el responsable del tratamiento de los datos
               personales. Contacto:{' '}
               <a
-                href="mailto:codehistorydaily@gmail.com"
+                href="mailto:admin@almaniq.com"
                 className="text-violet-400 hover:text-violet-300 transition-colors"
               >
-                codehistorydaily@gmail.com
+                admin@almaniq.com
               </a>
             </p>
           </section>
 
           <section>
             <h2 className="text-xl font-semibold text-white mb-3">2. Datos que Recopilamos</h2>
-            <p>Code History Daily NO recopila datos personales de visitantes. El proyecto utiliza:</p>
+            <p>Almaniq Web NO recopila datos personales de visitantes. El proyecto utiliza:</p>
             <ul className="list-disc list-inside mt-2 space-y-1">
               <li>Datos de APIs de Google (YouTube) para publicación de contenido propio</li>
               <li>Datos de la API de TikTok para publicación de contenido propio</li>
@@ -53,7 +53,7 @@ export default function PrivacyPage() {
             <h2 className="text-xl font-semibold text-white mb-3">3. Uso de las APIs de Terceros</h2>
             <p>
               Las integraciones con YouTube, TikTok y Facebook se utilizan exclusivamente para
-              publicar contenido educativo en los canales oficiales de Code History Daily. Los
+              publicar contenido educativo en los canales oficiales de Almaniq Web. Los
               tokens de acceso se almacenan de forma segura y no se comparten con terceros.
             </p>
             <ul className="list-disc list-inside mt-2 space-y-1">
@@ -107,10 +107,10 @@ export default function PrivacyPage() {
               De conformidad con la normativa vigente, puedes ejercer tus derechos de acceso,
               rectificación, cancelación y oposición enviando un correo a{' '}
               <a
-                href="mailto:codehistorydaily@gmail.com"
+                href="mailto:admin@almaniq.com"
                 className="text-violet-400 hover:text-violet-300 transition-colors"
               >
-                codehistorydaily@gmail.com
+                admin@almaniq.com
               </a>
             </p>
           </section>

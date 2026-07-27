@@ -2,8 +2,8 @@ import type { Metadata } from 'next'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'code-history | Efemérides sobre programación',
-  description: 'Descubre la historia de la programación día a día.',
+  title: 'Almaniq | Curiosidades, Historia y Tendencias Globales',
+  description: 'Descubre curiosidades, efemérides históricas y tendencias globales día a día con Almaniq.',
   icons: {
     icon: '/favicon.svg',
     shortcut: '/favicon.svg',
