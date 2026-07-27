@@ -44,13 +44,19 @@ module.exports = function registerCommands(bot) {
         const escapedText = post.ephemeris_text ? escapeHTML(post.ephemeris_text.substring(0, 100) + '...') : 'Sin texto generado aún'
         message += `${index + 1}. ${isActiveLabel} <code>${escapeHTML(post.date)}</code>\n📝 ${escapedText}\n⚙️ Estado: <i>${escapeHTML(post.status)}</i>\n\n`
         
+        const row = []
+        const label = post.date.length > 25 ? (post.date.substring(11, 25) + '...') : post.date
         if (!isActive) {
-          const label = post.date.substring(11, 40) || post.date
-          inlineKeyboard.push([{
+          row.push({
             text: `🎯 Activar #${index + 1} (${label})`,
             callback_data: `act_post_${post.date}`
-          }])
+          })
         }
+        row.push({
+          text: `🗑️ Eliminar #${index + 1}`,
+          callback_data: `del_post_${post.date}`
+        })
+        inlineKeyboard.push(row)
       })
       
       const opts = { parse_mode: 'HTML' }
@@ -685,6 +691,33 @@ Empezamos con el FOTOGRAMA 1`
     const specificDate = parts.length > 1 ? parts[1] : null
     const targetDate = specificDate || state.TODAY
     await bot.generarContenidoCompleto(targetDate)
+    return
+  }
+
+  // /borrar o /eliminar — Eliminar un post de la cola por su fecha/slug
+  if (text.startsWith('/borrar') || text.startsWith('/eliminar')) {
+    const parts = text.trim().split(' ')
+    if (parts.length < 2) {
+      await bot.sendMessage(CHAT_ID, '⚠️ <b>Uso:</b> <code>/borrar &lt;fecha_o_slug&gt;</code>\nEjemplo: <code>/borrar 2026-07-20_3058</code>', { parse_mode: 'HTML' })
+      return
+    }
+    const slugToDelete = parts[1].trim()
+    try {
+      await axios.delete(
+        `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${encodeURIComponent(slugToDelete)}`,
+        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      )
+      await bot.sendMessage(CHAT_ID, `🗑️ <b>Post eliminado de la cola:</b>\n<code>${escapeHTML(slugToDelete)}</code>`, { parse_mode: 'HTML' })
+      if (state.MANUAL_ACTIVE_POST === slugToDelete) {
+        state.MANUAL_ACTIVE_POST = null
+        await state.syncActivePost()
+      }
+      if (typeof bot.mostrarCola === 'function') {
+        await bot.mostrarCola(CHAT_ID)
+      }
+    } catch (e) {
+      await bot.sendMessage(CHAT_ID, `❌ Error al eliminar el post: ${e.message}`)
+    }
     return
   }
 

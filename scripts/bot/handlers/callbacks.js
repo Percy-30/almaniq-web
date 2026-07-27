@@ -98,6 +98,40 @@ module.exports = function registerCallbacks(bot) {
       return;
     }
 
+    // Eliminar un post de la cola de producción
+    if (data.startsWith('del_post_')) {
+      const slug = data.replace('del_post_', '');
+      await bot.answerCallbackQuery(callbackQuery.id, { text: `🗑️ Eliminando ${slug}...` });
+
+      try {
+        await axios.delete(
+          `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${encodeURIComponent(slug)}`,
+          { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+        );
+
+        await bot.sendMessage(
+          chatId,
+          `🗑️ <b>Post eliminado de la cola:</b>\n<code>${escapeHTML(slug)}</code>`,
+          { parse_mode: 'HTML' }
+        );
+
+        // Si era el post activo fijado manualmente, desmarcarlo
+        if (state.MANUAL_ACTIVE_POST === slug) {
+          state.MANUAL_ACTIVE_POST = null;
+          await state.syncActivePost();
+        }
+
+        // Refrescar automáticamente el mensaje de la cola
+        if (typeof bot.mostrarCola === 'function') {
+          await bot.mostrarCola(chatId);
+        }
+      } catch (err) {
+        log('❌', `Error al eliminar post ${slug}: ${err.message}`);
+        await bot.sendMessage(chatId, `❌ Error al eliminar el post: ${err.message}`);
+      }
+      return;
+    }
+
     // Refrescar la cola de producción activa
     if (data === 'refresh_queue') {
       await bot.answerCallbackQuery(callbackQuery.id);
