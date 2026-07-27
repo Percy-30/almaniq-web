@@ -27,7 +27,7 @@ function truncateAtWord(text: string, maxLength: number): string {
 }
 
 // Verificar que el request viene de Vercel Cron o tiene la clave secreta
-function isAuthorized(request: NextRequest): boolean {
+function isAuthorized(request: NextRequest, bodySecret?: string): boolean {
   const authHeader = request.headers.get('authorization')
   const cronSecret = process.env.CRON_SECRET
 
@@ -38,13 +38,20 @@ function isAuthorized(request: NextRequest): boolean {
   if (request.headers.get('x-vercel-cron') === '1') return true
 
   // Verificar CRON_SECRET
-  if (cronSecret && authHeader === `Bearer ${cronSecret}`) return true
+  if (cronSecret) {
+    if (authHeader === `Bearer ${cronSecret}`) return true
+    if (request.headers.get('x-cron-secret') === cronSecret) return true
+    if (request.nextUrl?.searchParams?.get('secret') === cronSecret) return true
+    if (bodySecret && bodySecret === cronSecret) return true
+  }
 
   return false
 }
 
 export async function POST(request: NextRequest) {
-  if (!isAuthorized(request)) {
+  const body = await request.json().catch(() => ({}))
+
+  if (!isAuthorized(request, body.secret)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 

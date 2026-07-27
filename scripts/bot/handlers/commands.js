@@ -81,7 +81,13 @@ module.exports = function registerCommands(bot) {
       }
 
       await bot.sendMessage(CHAT_ID, `⚙️ Paso 1/3 — Generando guión con Groq AI...`)
-      const cronRes = await axios.post(`${appUrl}/api/cron/generate`, cronPayload, { timeout: 120000 })
+      const cronRes = await axios.post(`${appUrl}/api/cron/generate`, cronPayload, {
+        headers: {
+          'Authorization': `Bearer ${process.env.CRON_SECRET || 'dev-secret-change-in-production'}`,
+          'x-cron-secret': process.env.CRON_SECRET || 'dev-secret-change-in-production'
+        },
+        timeout: 120000
+      })
 
       if (!cronRes.data.success) {
         throw new Error(cronRes.data.error || 'Error desconocido en el cron')
