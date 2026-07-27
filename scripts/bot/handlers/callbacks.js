@@ -28,6 +28,17 @@ module.exports = function registerCallbacks(bot) {
     // Sincronizar el "Post Activo" al recibir un botón
     await state.syncActivePost();
 
+    // Generar efeméride del día desde el catálogo
+    if (data === 'gen_ephem_today') {
+      await bot.answerCallbackQuery(callbackQuery.id);
+      try {
+        await bot.editMessageReplyMarkup({ inline_keyboard: [] }, { chat_id: chatId, message_id: messageId });
+      } catch (err) {}
+      const calendarDate = state.TODAY.split('_')[0]
+      await bot.generarContenidoCompleto(calendarDate, null);
+      return;
+    }
+
     // Generar tendencia seleccionada
     if (data.startsWith('gen_tr_')) {
       const trendId = data.replace('gen_tr_', '');
@@ -35,7 +46,8 @@ module.exports = function registerCallbacks(bot) {
       try {
         await bot.editMessageReplyMarkup({ inline_keyboard: [] }, { chat_id: chatId, message_id: messageId });
       } catch (err) { /* Ignorar si ya se quitó */ }
-      await bot.generarContenidoCompleto(state.TODAY, trendId);
+      const calendarDate = state.TODAY.split('_')[0]
+      await bot.generarContenidoCompleto(calendarDate, trendId);
       return;
     }
 

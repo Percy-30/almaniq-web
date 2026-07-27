@@ -755,11 +755,17 @@ Empezamos con el FOTOGRAMA 1`
   }
 
 
+  // /generar_dia — Muestra el catálogo para elegir qué generar, o genera una fecha específica
   if (text.startsWith('/generar_dia')) {
     const parts = (msg.text || '').trim().split(' ')
     const specificDate = parts.length > 1 ? parts[1] : null
-    const targetDate = specificDate || state.TODAY
-    await bot.generarContenidoCompleto(targetDate)
+    if (specificDate) {
+      await bot.generarContenidoCompleto(specificDate)
+    } else if (typeof bot.mostrarCatalogo === 'function') {
+      await bot.mostrarCatalogo(CHAT_ID)
+    } else {
+      await bot.generarContenidoCompleto(state.TODAY)
+    }
     return
   }
 
@@ -1426,19 +1432,20 @@ Empezamos con el FOTOGRAMA 1`
     return
   }
 
-  // ── Almaniq Comandos ────────────────────────────────────
-  if (text === '/tendencias_hoy' || text === '/opciones_hoy') {
-    await bot.sendMessage(CHAT_ID, '🔍 Buscando catálogo de efemérides y tendencias de hoy...');
+  bot.mostrarCatalogo = async function(targetChatId = CHAT_ID) {
+    const calendarDate = state.TODAY.split('_')[0]
+    await bot.sendMessage(targetChatId, `🔍 Buscando catálogo de efemérides y tendencias de hoy (<code>${calendarDate}</code>)...`, { parse_mode: 'HTML' });
     try {
-      // 1. Obtener Efeméride Histórica de hoy
+      // 1. Obtener Efeméride Histórica de hoy (usando solo la fecha YYYY-MM-DD)
       let ephemTitle = 'Efeméride Histórica del Día';
       try {
         const ephemRes = await axios.get(
-          `${SUPABASE_URL}/rest/v1/ephemerides?display_date=eq.${state.TODAY}&limit=1`,
+          `${SUPABASE_URL}/rest/v1/ephemerides?display_date=eq.${calendarDate}&limit=1`,
           { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
         );
         if (ephemRes.data && ephemRes.data[0]) {
-          ephemTitle = `${ephemRes.data[0].historical_year || ''}: ${ephemRes.data[0].event}`.trim();
+          const ephem = ephemRes.data[0];
+          ephemTitle = `${ephem.historical_year || ''}: ${ephem.event}`.trim();
         }
       } catch (e) {}
 
@@ -1459,7 +1466,7 @@ Empezamos con el FOTOGRAMA 1`
         .sort((a, b) => (b.originality_score || 0) - (a.originality_score || 0))
         .slice(0, 8);
 
-      let msg = `🌟 <b>CATÁLOGO DE CONTENIDO DE HOY (${state.TODAY}):</b>\n\n`;
+      let msg = `🌟 <b>CATÁLOGO Y SELECCIÓN DE CONTENIDO (${calendarDate}):</b>\n\n`;
       msg += `📜 <b>1. Efeméride Histórica:</b>\n<i>"${escapeHTML(ephemTitle)}"</i>\n\n`;
       msg += `📈 <b>2. Tendencias Virales Curadas (Por Originalidad):</b>\n`;
       
@@ -1495,13 +1502,18 @@ Empezamos con el FOTOGRAMA 1`
           inlineKeyboard.push(trendButtons.slice(i, i + 2));
       }
 
-      await bot.sendMessage(CHAT_ID, msg, {
+      await bot.sendMessage(targetChatId, msg, {
         parse_mode: 'HTML',
         reply_markup: inlineKeyboard.length > 0 ? { inline_keyboard: inlineKeyboard } : undefined
       });
     } catch(err) {
-      await bot.sendMessage(CHAT_ID, '❌ Error obteniendo tendencias: ' + err.message);
+      await bot.sendMessage(targetChatId, '❌ Error obteniendo catálogo de tendencias: ' + err.message);
     }
+  }
+
+  // ── Almaniq Comandos ────────────────────────────────────
+  if (text === '/tendencias_hoy' || text === '/opciones_hoy' || text === '/catalogo') {
+    await bot.mostrarCatalogo(CHAT_ID);
     return;
   }
 
