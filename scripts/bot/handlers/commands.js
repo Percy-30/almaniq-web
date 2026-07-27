@@ -72,7 +72,7 @@ module.exports = function registerCommands(bot) {
 
     try {
       // 1. Llamar al cron del servidor para generar todo (guión, TXTs, portada en Drive)
-      const appUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3001'
+      const appUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://almaniq-web.vercel.app'
       const cronPayload = { secret: process.env.CRON_SECRET || '' }
       if (trendId) {
         cronPayload.trend_id = trendId
@@ -698,7 +698,7 @@ Empezamos con el FOTOGRAMA 1`
         date: specificDate || state.TODAY
       }
       
-      const appUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3001'
+      const appUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://almaniq-web.vercel.app'
       const res = await axios.post(`${appUrl}/api/daily-content/generate-images`, payload)
       
       if (res.data.success) {
