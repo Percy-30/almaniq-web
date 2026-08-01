@@ -139,8 +139,11 @@ async function publishToTikTok(videoPath, title) {
   if (!accessToken) throw new Error('No hay access_token guardado en Supabase para TikTok.');
 
   const videoSize = fs.statSync(videoPath).size
-  const chunkSize = 30 * 1024 * 1024; // 30 MB por chunk
-  const totalChunks = Math.max(1, Math.floor(videoSize / chunkSize));
+  let chunkSize = 30 * 1024 * 1024; // 30 MB por chunk
+  if (videoSize < chunkSize) {
+    chunkSize = videoSize;
+  }
+  const totalChunks = Math.ceil(videoSize / chunkSize);
 
   // Función envoltorio para intentar llamar a la API y refrescar si falla
   async function callInitApi(token) {
@@ -152,6 +155,11 @@ async function publishToTikTok(videoPath, title) {
           video_size: videoSize,
           chunk_size: chunkSize,
           total_chunk_count: totalChunks
+        },
+        post_info: {
+          aigc_info: {
+            aigc_content_type: 'AIGC_CONTENT_TYPE_AI_GENERATED'
+          }
         }
       },
       {

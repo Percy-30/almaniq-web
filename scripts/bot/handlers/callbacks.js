@@ -28,13 +28,76 @@ module.exports = function registerCallbacks(bot) {
     // Sincronizar el "Post Activo" al recibir un botón
     await state.syncActivePost();
 
+    // Acciones contextuales desde el Preview (Control Center)
+    if (data.startsWith('preview_')) {
+      const slug = data.replace('preview_', '');
+      await bot.answerCallbackQuery(callbackQuery.id);
+      
+      try {
+        await bot.editMessageReplyMarkup({ inline_keyboard: [] }, { chat_id: chatId, message_id: messageId });
+      } catch (err) {}
+      
+      if (typeof globalBot.mostrarPreview === 'function') {
+        await globalBot.mostrarPreview(slug, chatId);
+      }
+      return;
+    }
+
+    // ── Menú de Configuración de Ensamblaje ──
+    if (data === 'config_menu' || data.startsWith('toggle_config_')) {
+      await bot.answerCallbackQuery(callbackQuery.id);
+      
+      if (data.startsWith('toggle_config_')) {
+        const key = data.replace('toggle_config_', '');
+        state.toggleAssemblyConfig(key);
+      }
+      
+      const cfg = state.getAssemblyConfig();
+      const menuText = `⚙️ *Configuración de Ensamblaje*\n\nSelecciona qué elementos deseas incluir cuando se procese un video para Shorts. Esta configuración se guardará para todos tus futuros videos.`;
+      
+      const keyboard = [
+        [{ text: `${cfg.usePortada ? '✅' : '❌'} Portada (3s iniciales)`, callback_data: 'toggle_config_usePortada' }],
+        [{ text: `${cfg.useLogo ? '✅' : '❌'} Logo (Marca de agua)`, callback_data: 'toggle_config_useLogo' }],
+        [{ text: `${cfg.useOutro ? '✅' : '❌'} Outro (Despedida final)`, callback_data: 'toggle_config_useOutro' }],
+        [{ text: '🔙 Volver al panel', callback_data: `trigger_cmd_/preview` }]
+      ];
+
+      try {
+        await bot.editMessageText(menuText, {
+          chat_id: chatId,
+          message_id: messageId,
+          parse_mode: 'Markdown',
+          reply_markup: { inline_keyboard: keyboard }
+        });
+      } catch (err) {}
+      return;
+    }
+
+    if (data.startsWith('trigger_cmd_')) {
+      const cmd = data.replace('trigger_cmd_', '');
+      await bot.answerCallbackQuery(callbackQuery.id);
+      
+      if (globalBot) {
+        const fakeMsg = {
+          chat: { id: chatId },
+          text: cmd
+        };
+        globalBot.emit('message', fakeMsg);
+      }
+      return;
+    }
+
     // Generar efeméride del día desde el catálogo
     if (data === 'gen_ephem_today') {
       await bot.answerCallbackQuery(callbackQuery.id);
       try {
         await bot.editMessageReplyMarkup({ inline_keyboard: [] }, { chat_id: chatId, message_id: messageId });
       } catch (err) {}
-      const calendarDate = state.TODAY.split('_')[0]
+      
+      const offset = -5;
+      const localDate = new Date(new Date().getTime() + offset * 3600 * 1000);
+      const calendarDate = localDate.toISOString().split('T')[0];
+      
       await bot.generarContenidoCompleto(calendarDate, null);
       return;
     }
@@ -46,7 +109,11 @@ module.exports = function registerCallbacks(bot) {
       try {
         await bot.editMessageReplyMarkup({ inline_keyboard: [] }, { chat_id: chatId, message_id: messageId });
       } catch (err) { /* Ignorar si ya se quitó */ }
-      const calendarDate = state.TODAY.split('_')[0]
+      
+      const offset = -5;
+      const localDate = new Date(new Date().getTime() + offset * 3600 * 1000);
+      const calendarDate = localDate.toISOString().split('T')[0];
+      
       await bot.generarContenidoCompleto(calendarDate, trendId);
       return;
     }
@@ -267,10 +334,28 @@ module.exports = function registerCallbacks(bot) {
           throw new Error('No se encontraron los archivos locales descargados.');
         }
 
-        const postText = fs.readFileSync(txtPath, 'utf-8');
+        const fullPostText = fs.readFileSync(txtPath, 'utf-8');
+        let postText = fullPostText;
+        if (fullPostText.includes('=== 📱 FACEBOOK ===')) {
+          const parts = fullPostText.split('=== 📱 FACEBOOK ===');
+          if (parts.length > 1) {
+            postText = parts[1].split('=== 🎵 TIKTOK ===')[0].trim();
+          }
+        }
+        
         const postId = await publisher.publishImageToFacebook(imgPath, postText);
 
-        await bot.sendMessage(chatId, `✅ ¡Post publicado exitosamente en Facebook!\n🔗 ID: ${postId}`);
+        await bot.sendMessage(chatId, `✅ ¡Post publicado exitosamente en Facebook!\\n🔗 ID: ${postId}`);
+
+        try {
+          await axios.patch(
+            `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${state.TODAY}`,
+            { status: 'publicado_todo' },
+            { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+          );
+        } catch (e) {
+          log('⚠️', 'Error actualizando status a publicado: ' + e.message);
+        }
       } catch (err) {
         log('❌', err.message);
 
@@ -334,12 +419,31 @@ module.exports = function registerCallbacks(bot) {
         const { google } = require('googleapis')
         const oauth2 = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)
         oauth2.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN })
+        
+        const youtubeOauth2 = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)
+        youtubeOauth2.setCredentials({ refresh_token: process.env.YOUTUBE_REFRESH_TOKEN })
+        log('💡', 'YOUTUBE_REFRESH_TOKEN en bot: ' + (process.env.YOUTUBE_REFRESH_TOKEN ? 'PRESENTE' : 'UNDEFINED'))
 
         // Cargar descripción corta
-        let postText = 'Almaniq - Efeméride tecnológica del día \n\n▶️ youtube.com/@Almaniq\n🎵 tiktok.com/@Almaniq\n📱 facebook.com/Almaniq\n\n#Almaniq #ATPDev #Tecnologia'
+        let postText = 'Almaniq - Efeméride tecnológica del día \n\n▶️ youtube.com/@Almaniq\n🎵 tiktok.com/@Almaniq\n📱 facebook.com/Almaniq\n\n#Almaniq #ATPDev #Tecnologia';
+        let tiktokText = postText;
+        let fbReelText = postText;
+        let ytShortText = postText;
+        
         try {
-          const txtPath = path.join(state.SCENES_DIR, 'post_text_' + state.TODAY + '.txt')
-          if (fs.existsSync(txtPath)) postText = fs.readFileSync(txtPath, 'utf8')
+          const txtPath = path.join(state.SCENES_DIR, 'post_text_' + state.TODAY + '.txt');
+          if (fs.existsSync(txtPath)) {
+             const fullText = fs.readFileSync(txtPath, 'utf8');
+             if (fullText.includes('=== 📱 FACEBOOK ===')) {
+               fbReelText = fullText.split('=== 📱 FACEBOOK ===')[1].split('=== 🎵 TIKTOK ===')[0].trim();
+               tiktokText = fullText.split('=== 🎵 TIKTOK ===')[1].split('=== ▶️ YOUTUBE COMMUNITY ===')[0].trim();
+               ytShortText = fullText.split('=== ▶️ YOUTUBE COMMUNITY ===')[1].trim();
+             } else {
+               tiktokText = fullText;
+               fbReelText = fullText;
+               ytShortText = fullText;
+             }
+          }
         } catch (_) { }
 
         // Estado de publicaciones
@@ -361,7 +465,7 @@ module.exports = function registerCallbacks(bot) {
           await bot.sendMessage(chatId, '⏳ Subiendo a TikTok...')
           try {
             const pub = require('../services/publisher.js')
-            const ttId = await pub.publishToTikTok(videoPath, postText)
+            const ttId = await pub.publishToTikTok(videoPath, tiktokText)
             results.tiktok = '✅ Borrador en TikTok — ábrelo y publícalo'
             pubStatus.tiktok = true
           } catch (e) {
@@ -380,7 +484,7 @@ module.exports = function registerCallbacks(bot) {
           await bot.sendMessage(chatId, '⏳ Subiendo Facebook Reel (9:16)...')
           try {
             const pub = require('../services/publisher.js')
-            const fbId = await pub.publishReelToFacebook(videoPath, postText)
+            const fbId = await pub.publishReelToFacebook(videoPath, fbReelText)
             results.facebook_reel = '✅ ID ' + fbId
             pubStatus.facebook_reel = true
           } catch (e) {
@@ -401,14 +505,14 @@ module.exports = function registerCallbacks(bot) {
           for (let attempt = 1; attempt <= maxRetries; attempt++) {
             try {
               if (attempt > 1) await bot.sendMessage(chatId, `🔄 Reintento ${attempt}/${maxRetries}...`);
-              const youtube = google.youtube({ version: 'v3', auth: oauth2 })
+              const youtube = google.youtube({ version: 'v3', auth: youtubeOauth2 })
               const fileSize = fs.statSync(videoPath).size;
               const resYt = await youtube.videos.insert({
                 part: 'snippet,status',
                 requestBody: {
                   snippet: {
-                    title: postText.split('\n')[0].substring(0, 85) + ' #Shorts',
-                    description: postText + '\n\n#Shorts\n\nMusic by Kevin MacLeod (incompetech.com) Licensed under CC BY 3.0',
+                    title: ytShortText.split('\n')[0].substring(0, 85) + ' #Shorts',
+                    description: ytShortText + '\n\n#Shorts',
                     tags: ['tecnologia', 'programacion', 'historia', 'shorts', 'Almaniq']
                   },
                   status: { privacyStatus: 'public', selfDeclaredMadeForKids: false }
@@ -491,6 +595,9 @@ module.exports = function registerCallbacks(bot) {
         const { google } = require('googleapis')
         const oauth2 = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)
         oauth2.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN })
+        
+        const youtubeOauth2 = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)
+        youtubeOauth2.setCredentials({ refresh_token: process.env.YOUTUBE_REFRESH_TOKEN })
 
         // YouTube Video 16:9
         if (state.cancelRequested) throw new Error('🛑 Proceso cancelado por el usuario.');
@@ -500,7 +607,7 @@ module.exports = function registerCallbacks(bot) {
         for (let attempt = 1; attempt <= maxRetriesYt; attempt++) {
           try {
             if (attempt > 1) await bot.sendMessage(chatId, `🔄 Reintento YouTube ${attempt}/${maxRetriesYt}...`);
-            const youtube = google.youtube({ version: 'v3', auth: oauth2 })
+            const youtube = google.youtube({ version: 'v3', auth: youtubeOauth2 })
             const titleBase = longDesc.split('\n')[0].substring(0, 90)
             const fileSize = fs.statSync(horizPath).size;
             const resYt = await youtube.videos.insert({

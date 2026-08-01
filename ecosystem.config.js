@@ -4,11 +4,11 @@ module.exports = {
       name: 'almaniq-web',
       script: 'node_modules/next/dist/bin/next',
       interpreter: 'node',
-      args: 'dev -p 3001',
+      args: 'start -p 3001',
       cwd: './',
       watch: false,
       env: {
-        NODE_ENV: 'development'
+        NODE_ENV: 'production'
       }
     },
     {

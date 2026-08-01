@@ -158,17 +158,19 @@ module.exports = function registerMediaHandler(bot) {
     // ── Modo: Subir Video para Shorts ─────────────────────────────────────────
     if (!isPhoto && mimeType && mimeType.includes('video') && state.pendingUploadMode === 'shorts_video') {
       state.pendingUploadMode = null
-      await bot.sendMessage(CHAT_ID, '⬇️ Descargando tu video...')
+      await bot.sendMessage(CHAT_ID, '⬇️ Descargando tu video usando conexión segura...')
       try {
-        const fileInfo = await bot.getFile(fileId)
-        const fileUrl  = 'https://api.telegram.org/file/bot' + BOT_TOKEN + '/' + fileInfo.file_path
-        const response = await axios({ method: 'get', url: fileUrl, responseType: 'arraybuffer' })
+        const downloadedPath = await bot.downloadFile(fileId, state.SCENES_DIR)
         const localPath = path.join(state.SCENES_DIR, 'input_shorts_' + state.TODAY + '.mp4')
-        fs.writeFileSync(localPath, response.data)
-        const sizeMB = (response.data.byteLength / 1024 / 1024).toFixed(1)
+        
+        // Renombrar el archivo descargado
+        fs.renameSync(downloadedPath, localPath)
+        
+        const sizeMB = (fs.statSync(localPath).size / 1024 / 1024).toFixed(1)
         await bot.sendMessage(CHAT_ID, '✅ Video recibido (' + sizeMB + ' MB). Procesando...')
         await procesarYPublicarShorts(localPath, CHAT_ID)
       } catch(err) {
+        log('❌', 'Error descargando video de shorts: ' + err.message)
         await bot.sendMessage(CHAT_ID, '❌ Error: ' + err.message)
       }
       return

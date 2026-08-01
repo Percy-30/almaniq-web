@@ -17,7 +17,7 @@ export async function POST(req: Request) {
       .from('trends')
       .select('*')
       .eq('status', 'pending')
-      .limit(10);
+      .limit(30);
 
     if (error || !pendingTrends) {
       return NextResponse.json({ success: false, error: 'Error fetching pending trends' });

@@ -37,22 +37,30 @@ async function procesarYPublicarShorts(inputVideoPath, chatId) {
     ffmpeg.setFfmpegPath(ffmpegPath)
 
     await safeSend('🎬 Procesando video para Shorts...')
+    
+    // Leer configuración de ensamblaje
+    const cfg = state.getAssemblyConfig()
 
     // 1. Logo aleatorio
     let logoPath = null
-    if (fs.existsSync(LOGOS_DIR)) {
+    if (cfg.useLogo && fs.existsSync(LOGOS_DIR)) {
       const logos = fs.readdirSync(LOGOS_DIR).filter(f => /\.(png|jpg)$/i.test(f))
       if (logos.length > 0) logoPath = path.join(LOGOS_DIR, logos[Math.floor(Math.random() * logos.length)])
     }
 
     // 2. Portada del día
     let portadaPath = null
-    const ephFiles = fs.readdirSync(state.SCENES_DIR).filter(f => f.startsWith('ephemeris') && /\.(jpg|jpeg|png)$/i.test(f))
-    if (ephFiles.length > 0) portadaPath = path.join(state.SCENES_DIR, ephFiles[0])
+    if (cfg.usePortada) {
+      const ephFiles = fs.readdirSync(state.SCENES_DIR).filter(f => f.startsWith('ephemeris') && /\.(jpg|jpeg|png)$/i.test(f))
+      if (ephFiles.length > 0) portadaPath = path.join(state.SCENES_DIR, ephFiles[0])
+    }
 
     // 3. Outro más reciente
-    const outroFiles = fs.existsSync(OUTRO_DIR) ? fs.readdirSync(OUTRO_DIR).filter(f => f.endsWith('.mp4')).sort().reverse() : []
-    const outroSrc   = outroFiles.length > 0 ? path.join(OUTRO_DIR, outroFiles[0]) : null
+    let outroSrc = null
+    if (cfg.useOutro) {
+      const outroFiles = fs.existsSync(OUTRO_DIR) ? fs.readdirSync(OUTRO_DIR).filter(f => f.endsWith('.mp4')).sort().reverse() : []
+      if (outroFiles.length > 0) outroSrc = path.join(OUTRO_DIR, outroFiles[0])
+    }
 
     const finalPath    = path.join(state.SCENES_DIR, state.TODAY + '_shorts_final.mp4')
     const processedDir = path.join(state.SCENES_DIR, 'proc_shorts')

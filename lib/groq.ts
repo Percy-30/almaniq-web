@@ -38,7 +38,7 @@ export interface GeneratedContent {
  * Genera el guion de video completo, prompts de imagen y prompts de animación
  * para una noticia viral o efeméride usando Groq (Llama).
  */
-export async function generateDailyContent(topicText: string, type: 'trend' | 'ephemeris'): Promise<GeneratedContent> {
+export async function generateDailyContent(topicText: string, type: 'trend' | 'ephemeris', duration: 'corta' | 'larga' = 'larga', category?: string): Promise<GeneratedContent> {
   let dateInstructions = '';
   let contentIdentity = '';
   
@@ -70,6 +70,16 @@ En el social_media_post NO inventes una fecha histórica. Escribe "🚨 TENDENCI
 `;
   }
 
+    if (category) {
+      contentIdentity += ` ENFOCA ESTA NOTICIA O EFEMÉRIDE EXCLUSIVAMENTE DESDE EL ÁNGULO DE LA CATEGORÍA: "${category.toUpperCase()}". Si el tema no parece encajar a primera vista, encuentra la conexión oculta (ej. si el tema es fútbol y la categoría es tecnología, habla de la tecnología detrás de los estadios o balones).`;
+    }
+
+  const targetScenes = duration === 'corta' ? 3 : 5;
+  const targetDurationText = duration === 'corta' ? "1 minuto (60 segundos)" : "2 minutos y 5 segundos (125 segundos)";
+  const narrationLength = duration === 'corta' ? "55 y 65" : "70 y 85";
+  const framesPerScene = duration === 'corta' ? 4 : 5;
+  const totalFrames = duration === 'corta' ? 12 : 25;
+
   const prompt = `${contentIdentity}
 
 Tema de hoy:
@@ -80,35 +90,35 @@ Genera la siguiente estructura EXACTA en JSON (sin texto adicional fuera del JSO
 {
   "video_script": {
     "format": "9:16",
-    "duration_seconds": 125,
+    "duration_seconds": ${duration === 'corta' ? 60 : 125},
     "tone": "descripción del tono general (misterioso, urgente, documental, etc)"
   },
   "character_anchor": "Descripción muy detallada del personaje principal o el entorno principal (ej: Un periodista de investigación en una redacción oscura iluminada por monitores, o un entorno cinemático relevante a la noticia). ESTO ES CRUCIAL PARA LA COHERENCIA VISUAL.",
   "copilot_cover_prompt": "Rellena SOLO las cuatro partes variables de la plantilla maestra de portada. CRÍTICO: devuelve un JSON dentro de este campo con esta forma exacta: { fecha_historica: '[FECHA_O_TENDENCIA]', titulo_principal: '[TÍTULO CORTO Y VIRAL, máx 70 caracteres]', subtitulo: '[DESCRIPCIÓN BREVE DEL IMPACTO, máx 120 caracteres]', elemento_visual: '[PERSONA, LUGAR, OBJETO O SUCESO representativo]' }. Usa comillas simples dentro del JSON para evitar conflictos.",
-  "social_media_post": "Actúa como Director de Contenido de Almaniq. Crea una publicación magnética y atractiva. ESTRUCTURA OBLIGATORIA EXACTA (sin añadir texto extra): 1) Empieza con '🚀 Almaniq | La historia detrás de lo que todos hablan\\n\\n📅 [FECHA O TENDENCIA]'. 2) [TEXTO PRINCIPAL — 2 o 3 párrafos explicando el evento con gancho viral]. 3) '🔍 El impacto real:\\n[REFLEXIÓN — 2-3 frases de análisis]'. 4) '🌍 Más historias fascinantes en Almaniq:\\n\\n📺 YouTube:\\nhttps://youtube.com/@Almaniq\\n\\n🎵 TikTok:\\nhttps://tiktok.com/@almaniq\\n\\n📘 Facebook:\\nhttps://facebook.com/Almaniq'. 5) '💬 [PREGUNTA CONTROVERSIAL O INTELIGENTE PARA LA COMUNIDAD]'. 6) [15 HASHTAGS RELEVANTES al tema específico — incluye siempre #Almaniq #Curiosidades #Historia #Tendencia].",
+  "social_media_post": "Actúa como Director de Contenido de Almaniq. Crea TRES (3) versiones de publicación. REGLAS CRÍTICAS: ES ESTRICTAMENTE OBLIGATORIO USAR UN MÁXIMO DE 5 HASHTAGS POR RED SOCIAL. ESTRUCTURA OBLIGATORIA EXACTA (respeta los saltos de línea):\\n=== 📱 FACEBOOK ===\\n🚀 Almaniq | Lo que está en boca de todos\\n📅 [FECHA O TENDENCIA]\\n[Texto de 1 o 2 párrafos máximo con gancho]\\n🌍 Más historias fascinantes: https://almaniq.vercel.app\\n[MÁXIMO 5 HASHTAGS (ej: #Almaniq #Tendencias + 3)]\\n=== 🎵 TIKTOK ===\\nTítulos:\\n[3 ideas de títulos SEO virales separados por comas, ej: SEO fácil, Descubre el secreto]\\nHashtags:\\n[MÁXIMO 5 HASHTAGS VIRALES (ej: #fyp #viral #Almaniq + 2)]\\nGancho:\\n[Pregunta o frase muy corta y brutal para captar la atención los primeros 3 segundos]\\nGuion:\\nIntroducción:\\n	Captura atención desde el principio.\\n	Guion: \\"[Primera línea muy atractiva y enganchadora que resume el video]\\"\\n=== ▶️ YOUTUBE COMMUNITY ===\\n🚀 Almaniq | Dato Impactante\\n📅 [FECHA O TENDENCIA]\\n[Curiosidad rápida]\\n📺 ¡No te pierdas los nuevos videos en el canal!\\n[MÁXIMO 5 HASHTAGS]",
   "scenes": [
     {
-      "time_range": "0:00-0:25",
+      "time_range": "0:00-0:20",
       "title": "nombre de la escena 1",
-      "narration": "texto exacto que dirá el narrador durante estos 25 segundos",
+      "narration": "texto exacto que dirá el narrador durante esta escena",
       "frames": [
         {
-          "frame_prompt": "prompt específico para el fotograma 1 (0-5s). DEBE incluir siempre al 'character_anchor' haciendo una acción específica. Formato vertical 9:16. Sin texto.",
+          "frame_prompt": "prompt específico para el fotograma 1. DEBE incluir siempre al 'character_anchor' haciendo una acción específica. Formato vertical 9:16. Sin texto.",
           "animation_prompt": "prompt de movimiento para animar en Kling/Meta AI (movimiento de cámara, gestos suaves)"
-        },
-        // ... DEBES generar exactamente 5 objetos en 'frames' para cada escena
+        }
+        // ... DEBES generar exactamente ${framesPerScene} objetos en 'frames' para cada escena
       ]
     }
-    // ... DEBES generar exactamente 5 escenas que cubran de 0:00 hasta 2:05
+    // ... DEBES generar exactamente ${targetScenes} escenas
   ]
 }
 
 Reglas:
-- Genera EXACTAMENTE 5 escenas.
-- Cada escena DEBE tener EXACTAMENTE 5 objetos en la lista "frames". (Total: 25 fotogramas, 2 minutos y 5 segundos de duración).
-- MUY IMPORTANTE: La "narration" de CADA escena DEBE tener EXACTAMENTE entre 70 y 85 palabras para garantizar que al leerse en voz alta dure exactamente 25 segundos. Toda la narración sumada debe tener alrededor de 350-400 palabras en total. ESTO ES CRÍTICO.
+- Genera EXACTAMENTE ${targetScenes} escenas.
+- Cada escena DEBE tener EXACTAMENTE ${framesPerScene} objetos en la lista "frames". (Total: ${totalFrames} fotogramas, ${targetDurationText} de duración).
+- MUY IMPORTANTE: La "narration" de CADA escena DEBE tener EXACTAMENTE entre ${narrationLength} palabras para garantizar la duración correcta. ESTO ES CRÍTICO.
 - El hook de la escena 1 NO debe ser aburrido. Arranca con una frase impactante, urgente o un misterio.
-- Cierra la escena 5 con una pregunta para generar comentarios.
+- Cierra la última escena con una pregunta para generar comentarios.
 - Los frame_prompt deben ser altamente descriptivos e INCLUIR SIEMPRE los rasgos visuales del character_anchor para mantener la coherencia.`;
 
   const completion = await groq.chat.completions.create({

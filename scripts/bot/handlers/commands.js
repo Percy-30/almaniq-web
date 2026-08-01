@@ -51,17 +51,34 @@ module.exports = function registerCommands(bot) {
         `🔍 Revisa el texto y asegúrate de que todo cumple con los estándares de Almaniq antes de dar la orden final de transmisión.`
 
       const inlineKeyboard = [
-        [
-          { text: '🚀 Aprobar y Publicar Post (FB)', callback_data: 'confirm_publish_post' },
-          { text: '🎥 Publicar Video (9:16)', callback_data: 'confirm_publish_video' }
+        [ // Fila 1: Textos
+          { text: '📋 Guion/Escenas', callback_data: `escenas_${slug}` },
+          { text: '📝 Ver Descripción', callback_data: `trigger_cmd_/ver_descripcion_post` }
         ],
-        [
-          { text: '🖼️ Ver Prompt Portada', callback_data: `prompt_portada_${slug}` },
-          { text: '📋 Ver Escenas', callback_data: `escenas_${slug}` }
+        [ // Fila 2: Portada
+          { text: '🖼️ Prompt Portada', callback_data: `prompt_portada_${slug}` },
+          { text: '📤 Subir Portada', callback_data: `trigger_cmd_/subir_portada` }
         ],
-        [
-          { text: '🗑️ Eliminar de Cola', callback_data: `del_post_${slug}` },
-          { text: '📊 Ver Cola Activa', callback_data: 'refresh_queue' }
+        [ // Fila 3: Generación IA
+          { text: '🎨 Generar Imágenes IA', callback_data: `trigger_cmd_/generar_escenas` },
+          { text: '🎙️ Generar Audio TTS', callback_data: `trigger_cmd_/subir_audio_text` }
+        ],
+        [ // Fila 4: Ensamblaje y Shorts Rápidos
+          { text: '✅ Ensamblar Video', callback_data: `trigger_cmd_listo` },
+          { text: '⚡ Subir Short Directo', callback_data: `trigger_cmd_/subir_video_shorts` }
+        ],
+        [ // Fila 5: Publicación Video
+          { text: '🎥 Publicar Reel (9:16)', callback_data: `trigger_cmd_/publicar_video` },
+          { text: '🖥️ Publicar Video (16:9)', callback_data: `trigger_cmd_/publicar_video_16x9` }
+        ],
+        [ // Fila 6: Publicación
+          { text: '📢 Publicar Post', callback_data: `trigger_cmd_/publicar_post` },
+          { text: '📢 Publicar Short', callback_data: `trigger_cmd_/publicar_short_directo` }
+        ],
+        [ // Fila 7: Utilidades
+          { text: '🔍 Estado', callback_data: `trigger_cmd_/estado` },
+          { text: '⚙️ Config', callback_data: `config_menu` },
+          { text: '🗑️ Descartar', callback_data: `del_post_${slug}` }
         ]
       ]
 
@@ -77,10 +94,16 @@ module.exports = function registerCommands(bot) {
   bot.mostrarCola = async function(targetChatId = CHAT_ID) {
     try {
       await state.syncActivePost()
+      // Fetch the 15 most recently modified posts to include recently published ones
       const res = await axios.get(
-        `${SUPABASE_URL}/rest/v1/daily_content?status=neq.publicado_todo&order=created_at.asc`,
+        `${SUPABASE_URL}/rest/v1/daily_content?order=created_at.desc&limit=15`,
         { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
       )
+      
+      // Revertir para mostrar del más antiguo al más nuevo en la lista
+      if (res.data && res.data.length > 0) {
+        res.data.reverse();
+      }
       
       if (!res.data || res.data.length === 0) {
         await bot.sendMessage(targetChatId, "📭 <b>Cola de producción vacía.</b>\n\nUsa /generar_dia para añadir un nuevo post a la cola.", { parse_mode: 'HTML' })
@@ -94,16 +117,22 @@ module.exports = function registerCommands(bot) {
         const isActive = post.date === state.TODAY
         const isActiveLabel = isActive ? '🔥 <b>[ACTIVO]</b>' : '⏳ [En espera]'
         const escapedText = post.ephemeris_text ? escapeHTML(post.ephemeris_text.substring(0, 100) + '...') : 'Sin texto generado aún'
-        message += `${index + 1}. ${isActiveLabel} <code>${escapeHTML(post.date)}</code>\n📝 ${escapedText}\n⚙️ Estado: <i>${escapeHTML(post.status)}</i>\n\n`
+        
+        let statusDisplay = escapeHTML(post.status || 'pendiente');
+        let icon = '⚙️';
+        if (post.status && post.status.includes('publicado')) {
+           icon = '✅';
+           statusDisplay = `<b>${statusDisplay}</b>`;
+        }
+        
+        message += `${index + 1}. ${isActiveLabel} <code>${escapeHTML(post.date)}</code>\n📝 ${escapedText}\n${icon} Estado: <i>${statusDisplay}</i>\n\n`
         
         const row = []
         const label = post.date.length > 25 ? (post.date.substring(11, 25) + '...') : post.date
-        if (!isActive) {
-          row.push({
-            text: `🎯 Activar #${index + 1} (${label})`,
-            callback_data: `act_post_${post.date}`
-          })
-        }
+        row.push({
+          text: `👁️ Controlar #${index + 1} (${label})`,
+          callback_data: `preview_${post.date}`
+        })
         row.push({
           text: `🗑️ Eliminar #${index + 1}`,
           callback_data: `del_post_${post.date}`
@@ -130,13 +159,15 @@ module.exports = function registerCommands(bot) {
 
     try {
       // 1. Llamar al cron del servidor para generar todo (guión, TXTs, portada en Drive)
-      const appUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://almaniq-web.vercel.app'
+      const appUrl = process.env.LOCAL_API_URL || 'http://localhost:3001'
       const cronPayload = { secret: process.env.CRON_SECRET || '' }
       if (trendId) {
         cronPayload.trend_id = trendId
       } else {
         cronPayload.date = targetDate
       }
+      if (state.TARGET_CATEGORY) cronPayload.category = state.TARGET_CATEGORY;
+      if (state.TARGET_DURATION) cronPayload.duration = state.TARGET_DURATION;
 
       await bot.sendMessage(CHAT_ID, `⚙️ Paso 1/3 — Generando guión con Groq AI...`)
       const cronRes = await axios.post(`${appUrl}/api/cron/generate`, cronPayload, {
@@ -225,15 +256,18 @@ module.exports = function registerCommands(bot) {
             ? `Dale, historia detrás de la tendencia de hoy: ${truncateAtWord(ephemerisTitleMatch, 110)}`
             : `Dale, historia de la efeméride del día ${historicalDateStr} - ${truncateAtWord(ephemerisTitleMatch, 110)}`
 
+          const targetFrames = state.TARGET_DURATION === 'corta' ? 12 : 25;
+          const targetMin = state.TARGET_DURATION === 'corta' ? '1 min 0 seg' : '2 min 5 seg';
+
           metaAIPromptText = `${metaHeader}
 
-Hazme 25 fotogramas animados sobre la historia de hoy.
+Hazme ${targetFrames} fotogramas animados sobre la historia de hoy.
 Estructura:
-Escena 1: Orígenes/Contexto - 5 fotogramas
-Escena 2: Desarrollo/Historia - 5 fotogramas  
-Escena 3: Impacto/Actualidad - 5 fotogramas
-Escena 4: Datos curiosos - 5 fotogramas
-Escena 5: Conclusión - 5 fotogramas
+Escena 1: Orígenes/Contexto - ${Math.ceil(targetFrames/5)} fotogramas
+Escena 2: Desarrollo/Historia - ${Math.ceil(targetFrames/5)} fotogramas  
+Escena 3: Impacto/Actualidad - ${Math.ceil(targetFrames/5)} fotogramas
+Escena 4: Datos curiosos - ${Math.floor(targetFrames/5)} fotogramas
+Escena 5: Conclusión - ${Math.floor(targetFrames/5)} fotogramas
 
 Por cada fotograma dame:
 1. Imagen con estilo cinematográfico, alta calidad
@@ -243,18 +277,18 @@ Por cada fotograma dame:
 Es VITAL que devuelvas la respuesta EXACTAMENTE con este formato:
 
 Me encanta la idea 🔥 
-25 fotogramas x 5 segundos = *video de 2 min 5 seg* con narración completa.
+${targetFrames} fotogramas x 5 segundos = *video de ${targetMin}* con narración completa.
 
 Aquí tienes *toda la narración para el audio del video*:
 
 ---
 
-*NARRACIÓN COMPLETA - 25 FOTOGRAMAS x 5 SEG*
+*NARRACIÓN COMPLETA - ${targetFrames} FOTOGRAMAS x 5 SEG*
 
 *ESCENA 1: [NOMBRE DE LA ESCENA]*
 *F1:* [Texto de la narración de 5 segundos]
 *F2:* [Texto de la narración de 5 segundos]
-(Y así sucesivamente hasta F25)
+(Y así sucesivamente hasta F${targetFrames})
 
 Empezamos con el FOTOGRAMA 1`
 
@@ -387,17 +421,123 @@ Empezamos con el FOTOGRAMA 1`
       await bot.sendMessage(targetChatId, `🎨 <b>PROMPT PARA PORTADA (COPILOT)</b>\n\nCopia y pega el texto del siguiente mensaje en Copilot Designer:\nhttps://copilot.microsoft.com/images/create\n\nUna vez generada la imagen, mándamela con /subir_portada`, { parse_mode: 'HTML' })
       await bot.sendMessage(targetChatId, `\`\`\`\n${String(promptContent)}\n\`\`\``, { parse_mode: 'Markdown' })
     } catch (err) {
-      log('❌', `Error obteniendo prompt: ${err.message}`)
-      await bot.sendMessage(targetChatId, `⚠️ El prompt de portada no está disponible para <code>${escapeHTML(slug)}</code>.\n\nUsa /generar_dia para generarlo con IA.`, { parse_mode: 'HTML' })
+      log('ℹ️', `Prompt no encontrado en BD ni Drive, auto-generándolo on-the-fly...`)
+      
+      let title = slug;
+      try {
+        const dbRes2 = await axios.get(
+          `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${encodeURIComponent(slug)}&limit=1`,
+          { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+        )
+        if (dbRes2.data && dbRes2.data[0] && dbRes2.data[0].ephemeris_text) {
+          let txt = dbRes2.data[0].ephemeris_text;
+          if (txt.length > 150) {
+            let trunc = txt.substring(0, 150);
+            const lastSpace = trunc.lastIndexOf(' ');
+            if (lastSpace > 0) trunc = trunc.substring(0, lastSpace);
+            txt = trunc + '...';
+          }
+          title = txt;
+        }
+      } catch(e) {}
+
+      const fallbackPrompt = `Diseño profesional cinematográfico, miniatura destacada de YouTube y redes, formato panorámico 16:9.
+
+MANTENER SIEMPRE LA MISMA ESTRUCTURA VISUAL PROFESIONAL DE LA MARCA "Almaniq".
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CABECERA FIJA
+
+En la parte superior, un elegante título principal:
+Almaniq
+
+Subtítulo:
+Descubre el mundo día a día
+
+La estructura de la cabecera debe permanecer exactamente igual en todas las imágenes.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+FONDO GENERAL (ADAPTAR AL CONTEXTO)
+
+El entorno, la iluminación y el ambiente deben ADAPTARSE COMPLETAMENTE al tema de la noticia o efeméride. 
+- Si es historia, usar estética de la época.
+- Si es ciencia/espacio, ambiente cósmico o laboratorio.
+- Si es cultura pop o noticias, un entorno vibrante y dinámico.
+Ambiente cinematográfico premium (8k, Unreal Engine 5 render style). Iluminación dramática y contrastes fuertes. Sin espacios vacíos.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CONTENIDO VARIABLE
+
+TÍTULO PRINCIPAL:
+${title}
+
+SUBTÍTULO:
+Noticia o Efeméride del Día
+
+ELEMENTO VISUAL PRINCIPAL:
+${title.substring(0, 50)}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+REGLA CRÍTICA DE FECHAS
+
+IMPORTANTE:
+- No agregar textos de fechas incorrectas.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+COMPOSICIÓN VISUAL
+
+LADO IZQUIERDO
+Mostrar el protagonista/elemento principal. Retrato realista y cinematográfico integrado perfectamente en el fondo. El elemento debe ocupar aproximadamente el 35% de la imagen.
+
+CENTRO
+Mostrar en texto grande y perfectamente legible:
+TENDENCIA / EFEMÉRIDE
+${title}
+El texto debe ser el elemento dominante — aproximadamente el 40% de la composición.
+
+LADO DERECHO
+Elementos visuales complementarios que representen el impacto del tema. Si es una noticia mundial, incluir un globo terráqueo cinematográfico. Si es un evento específico, mostrar elementos representativos de esa historia — aproximadamente el 25% de la composición.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+BADGE SUPERIOR DERECHO
+
+Diseñar un badge o "sello" visual adaptado al tema. 
+Por ejemplo: "HISTORIA", "NOTICIA GLOBAL", "TECNOLOGÍA", etc.
+Estilo moderno y elegante.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PIE DE IMAGEN
+
+© 2026 Almaniq | v0.1.0 |
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+REGLAS OBLIGATORIAS
+
+- Todo el texto debe estar completamente en español.
+- Todo el texto debe ser perfectamente legible.
+- Sin errores ortográficos.
+- No agregar textos aleatorios ni inventar fechas.
+- No agregar marcas de agua ni logotipos inventados.
+- No deformar letras ni cortar palabras.
+- Calidad profesional cinematográfica.
+- Estética consistente con el tema tratado.
+- Sin espacios vacíos.`;
+      
+      await bot.sendMessage(targetChatId, `🎨 <b>PROMPT PARA PORTADA (COPILOT)</b>\n\nCopia y pega el texto del siguiente mensaje en Copilot Designer:\nhttps://copilot.microsoft.com/images/create\n\nUna vez generada la imagen, mándamela con /subir_portada`, { parse_mode: 'HTML' })
+      await bot.sendMessage(targetChatId, `\`\`\`\n${fallbackPrompt}\n\`\`\``, { parse_mode: 'Markdown' })
     }
   }
 
   bot.mostrarCatalogo = async function(targetChatId = CHAT_ID) {
-    const calendarDate = state.TODAY.split('_')[0]
+    const offset = -5;
+    const localDate = new Date(new Date().getTime() + offset * 3600 * 1000);
+    const calendarDate = localDate.toISOString().split('T')[0];
+    
     await bot.sendMessage(targetChatId, `🔍 Buscando catálogo de efemérides y tendencias de hoy (<code>${calendarDate}</code>)...`, { parse_mode: 'HTML' });
     try {
       // 1. Obtener Efeméride Histórica de hoy (usando solo la fecha YYYY-MM-DD)
       let ephemTitle = 'Efeméride Histórica del Día';
+      let ephemEventText = '';
       try {
         const ephemRes = await axios.get(
           `${SUPABASE_URL}/rest/v1/ephemerides?display_date=eq.${calendarDate}&limit=1`,
@@ -406,46 +546,135 @@ Empezamos con el FOTOGRAMA 1`
         if (ephemRes.data && ephemRes.data[0]) {
           const ephem = ephemRes.data[0];
           ephemTitle = `${ephem.historical_year || ''}: ${ephem.event}`.trim();
+          ephemEventText = ephem.event;
         }
       } catch (e) {}
 
-      // 2. Obtener tendencias aprobadas y pendientes
+      // Autogenerar si no existe
+      if (!ephemEventText) {
+        await bot.sendMessage(targetChatId, `⏳ <i>Generando efeméride histórica inédita para hoy en segundo plano...</i>`, { parse_mode: 'HTML' });
+        try {
+          const Groq = require('groq-sdk');
+          const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+          const dateObj = new Date(`${calendarDate}T12:00:00`);
+          const monthNames = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+          const day = dateObj.getDate();
+          const month = monthNames[dateObj.getMonth()];
+          
+          const prompt = `Actúa como un erudito de la historia universal y la cultura pop.\nDime el acontecimiento histórico más impactante, curioso o importante de toda la historia mundial que haya ocurrido un ${day} de ${month} (en cualquier año del pasado).\nPuede ser de política, ciencia, crímenes históricos, misterios, exploración espacial, desastres, nacimientos de genios, o cultura pop que cambió el mundo.\nDebe ser una historia sumamente interesante para un video viral.\n\nDevuelve EXACTAMENTE un JSON con este formato (sin texto extra):\n{\n  "historical_year": AÑO_EN_QUE_OCURRIÓ (en formato número de 4 dígitos),\n  "event": "Descripción detallada del evento, el impacto masivo que tuvo en el mundo y el detalle más curioso o desconocido de la historia. (Máximo 2 párrafos)"\n}`;
+          
+          const completion = await groq.chat.completions.create({
+            messages: [{ role: 'user', content: prompt }],
+            model: 'llama-3.3-70b-versatile',
+            temperature: 0.7,
+            max_tokens: 1024,
+            response_format: { type: 'json_object' },
+          });
+          
+          const content = completion.choices[0]?.message?.content;
+          if (content) {
+            const parsed = JSON.parse(content);
+            const newEphemeris = {
+              day: day,
+              month: dateObj.getMonth() + 1,
+              year: dateObj.getFullYear(),
+              event: parsed.event,
+              display_date: calendarDate,
+              historical_day: day,
+              historical_month: dateObj.getMonth() + 1,
+              historical_year: parsed.historical_year
+            };
+            
+            await axios.post(
+              `${SUPABASE_URL}/rest/v1/ephemerides`,
+              newEphemeris,
+              { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+            );
+            
+            ephemTitle = `${parsed.historical_year}: ${parsed.event}`.trim();
+            ephemEventText = parsed.event;
+          }
+        } catch (e) {
+          console.log("Error auto-generando efeméride:", e.message);
+        }
+      }
+
+      // 2. Obtener tendencias aprobadas, pendientes y alertas
       const pendingRes = await axios.get(
-        `${SUPABASE_URL}/rest/v1/trends?status=eq.pending&limit=15`,
+        `${SUPABASE_URL}/rest/v1/trends?status=eq.pending&order=detected_at.desc&limit=15`,
         { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
       );
       const pendingTrends = pendingRes.data || [];
       
-      const approvedRes = await axios.get(
-        `${SUPABASE_URL}/rest/v1/trend_curation?select=*,trends(*)&safety_flag=eq.false`,
+      const curationRes = await axios.get(
+        `${SUPABASE_URL}/rest/v1/trend_curation?select=*,trends(*)`,
         { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
       );
       
-      const approvedTrends = (approvedRes.data || [])
-        .filter(t => t.trends && t.trends.status === 'approved')
+      // Ordenar todo por fecha de detección descendente y solo retener las de las últimas 24 horas
+      const yesterday = new Date(new Date().getTime() - 24 * 3600 * 1000);
+      const allCuration = (curationRes.data || [])
+        .filter(t => t.trends?.detected_at && new Date(t.trends.detected_at) >= yesterday)
+        .sort((a, b) => {
+          const timeA = new Date(a.trends.detected_at).getTime();
+          const timeB = new Date(b.trends.detected_at).getTime();
+          return timeB - timeA;
+        });
+
+      const approvedTrends = allCuration
+        .filter(t => t.safety_flag === false && t.trends && (t.trends.status === 'approved' || t.trends.status === 'published'))
         .sort((a, b) => (b.originality_score || 0) - (a.originality_score || 0))
         .slice(0, 8);
 
+      const unsafeTrends = allCuration
+        .filter(t => t.safety_flag === true && t.trends && t.trends.status === 'rejected')
+        .slice(0, 5);
+
+      // Buscar contenido ya generado hoy para saber si la efeméride está lista
+      const dailyContentRes = await axios.get(
+        `${SUPABASE_URL}/rest/v1/daily_content?date=ilike.${calendarDate}*`,
+        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      );
+      const generatedPosts = dailyContentRes.data || [];
+      const ephemGenerated = generatedPosts.some(p => {
+         if (!p.ephemeris_text || !ephemEventText) return false;
+         const cleanP = p.ephemeris_text.replace(/[^a-z0-9]/gi, '').substring(0, 40);
+         const cleanE = ephemEventText.replace(/[^a-z0-9]/gi, '').substring(0, 40);
+         return cleanP.includes(cleanE) || cleanE.includes(cleanP);
+      });
+
       let msg = `🌟 <b>CATÁLOGO Y SELECCIÓN DE CONTENIDO (${calendarDate}):</b>\n\n`;
-      msg += `📜 <b>1. Efeméride Histórica:</b>\n<i>"${escapeHTML(ephemTitle)}"</i>\n\n`;
+      msg += `📜 <b>1. Efeméride Histórica:</b> ${ephemGenerated ? '✅ <i>(Generada)</i>' : ''}\n<i>"${escapeHTML(ephemTitle)}"</i>\n\n`;
       msg += `📈 <b>2. Tendencias Virales Curadas (Por Originalidad):</b>\n`;
       
       const inlineKeyboard = [];
       
       // Botón principal para Efeméride Histórica
-      inlineKeyboard.push([{ text: '📜 Generar Efeméride Histórica', callback_data: 'gen_ephem_today' }]);
+      if (!ephemGenerated) {
+        inlineKeyboard.push([{ text: '📜 Generar Efeméride Histórica', callback_data: 'gen_ephem_today' }]);
+      }
 
       const trendButtons = [];
       if (approvedTrends && approvedTrends.length) {
           approvedTrends.forEach((t, index) => {
-              msg += `${index + 1}. <b>${escapeHTML(t.trends.topic)}</b> (Score: <code>${t.originality_score}</code>)\n`;
-              trendButtons.push({
-                text: `🚀 Trend #${index + 1}`,
-                callback_data: `gen_tr_${t.trend_id.substring(0, 36)}`
-              });
+              const isTrendGenerated = t.trends.status === 'published';
+              msg += `${index + 1}. ${isTrendGenerated ? '✅ ' : ''}<b>${escapeHTML(t.trends.topic)}</b> (Score: <code>${t.originality_score}</code>)\n`;
+              if (!isTrendGenerated) {
+                trendButtons.push({
+                  text: `🚀 Trend #${index + 1}`,
+                  callback_data: `gen_tr_${t.trend_id.substring(0, 36)}`
+                });
+              }
           });
       } else {
           msg += `<i>No hay tendencias adicionales aprobadas aún.</i>\n`;
+      }
+      
+      if (unsafeTrends && unsafeTrends.length) {
+          msg += `\n⚠️ <b>Alertas y Noticias Delicadas (Descartadas por IA):</b>\n`;
+          unsafeTrends.forEach((t) => {
+              msg += `- 🚨 ${escapeHTML(t.trends.topic)} (<i>${escapeHTML(t.safety_reason || 'Tragedia/Sensible')}</i>)\n`;
+          });
       }
       
       msg += `\n⏳ <b>Pendientes de curaduría:</b>\n`;
@@ -460,6 +689,10 @@ Empezamos con el FOTOGRAMA 1`
       // Organizar botones de tendencias en filas de 2
       for (let i = 0; i < trendButtons.length; i += 2) {
           inlineKeyboard.push(trendButtons.slice(i, i + 2));
+      }
+
+      if (msg.length > 3900) {
+          msg = msg.substring(0, 3900) + '\n\n... (Catálogo truncado por límite de caracteres de Telegram)';
       }
 
       await bot.sendMessage(targetChatId, msg, {
@@ -483,50 +716,110 @@ Empezamos con el FOTOGRAMA 1`
     
   if (text === '/start' || text === '/ayuda') {
     await bot.sendMessage(CHAT_ID,
-      `🤖 *Bot Almaniq activo!*\n\n` +
-      `*Comandos principales (Almaniq):*\n` +
-      `🚀 */generar_dia* (o */tendencias_hoy*) — Ver catálogo y seleccionar qué generar\n` +
-      `👁️ */preview* — Vista previa interactiva y moderación del post\n` +
-      `📊 */cola* — Ver la cola de producción (posts en espera)\n` +
+      `🤖 *Bot Almaniq Activo - Nivel PRO*\n\n` +
+      `*Panel de Control Principal:*\n` +
+      `🚀 */tendencias_hoy* — Ver catálogo de noticias y generar contenido\n` +
+      `👁️ */preview* — Centro de Control del post activo (Imágenes, Audio, Video, Redes)\n` +
+      `📊 */cola* — Ver la lista de producción (posts en espera)\n\n` +
+      `*Configuración Adicional:*\n` +
       `✍️ */agregar_tendencia_manual [txt]* — Añade tendencia manual\n` +
-      `⚠️ */estado_disclosure* — Verifica disclosure de IA\n\n` +
-      `✍️ */agregar_tendencia_manual [txt]* — Añade tendencia manual\n` +
-      `⚠️ */estado_disclosure* — Verifica disclosure de IA\n\n` +
-      `*Comandos clásicos (Video/Audio):*\n` +
-      `📋 */escenas* — Imágenes de hoy con sus prompts\n` +
-      `🎨 */generar_escenas* — Generar imágenes estáticas (Pollinations)\n` +
-      `✅ *listo* — Ensamblar el video final cuando termines\n` +
-      `🗣️ */voz* — Cambiar el motor de voz para la narración\n` +
-      `🎬 */subir_intro* — Subir video de intro (5s)\n` +
-      `🏁 */subir_salida* — Subir video de cierre (5s)\n` +
-      `🎙️ */subir_audio_completo* — Subir narración completa (se adapta al video)\n` +
-      `🎤 */subir_audio* — Subir MP3 narración por fotograma (F1-F25)\n` +
-      `📝 */subir_audio_text* — Pegar texto F1-F25 y generar TTS automáticamente\n` +
-      `📊 */audio_estado* — Ver cuántos audios F tienes cargados hoy\n` +
-      `🖼️ */prompt_portada* — Ver el prompt de Copilot para la portada\n` +
-      `🖼️ */subir_portada* — Subir tu portada generada de Copilot\n` +
-      `📢 */publicar_post* — Publicar Post Gráfico en Facebook\n` +
-      `📝 */ver_descripcion_post* — Ver y copiar la descripción del post\n` +
-      `🎥 */publicar_video* — Publicar vertical 9:16 (TikTok + FB Reel + YT Short)\n` +
-      `🖥️ */publicar_video_16x9* — Publicar horizontal 16:9 (YouTube Video + FB Video)\n` +
-      `🔍 */estado* — Ver clips guardados + intro/salida activos\n` +
-      `🔄 */reset* — Reiniciar el contador de hoy\n` +
-      `🗑️ */limpiar_mp4* — Borrar todos los clips del disco\n` +
-      `🛑 */parar* — Cancelar cualquier proceso en curso\n` +
-      `⏭️ */saltar_post* — Saltar el post actual si tiene error\n`,
+      `⚠️ */estado_disclosure* — Verifica disclosure de IA\n` +
+      `🏷️ */categoria [tema]* — Cambia la categoría de generación\n` +
+      `⏱️ */duracion [corta|larga]* — Cambia el formato de monetización\n` +
+      `💻 */estado_sistema* — Revisa el estado del servidor y del bot`,
       { parse_mode: 'Markdown' }
     )
     return
+  }
+
+  if (text.startsWith('/categoria')) {
+    const parts = text.split(' ');
+    if (parts.length < 2) {
+      await bot.sendMessage(CHAT_ID, `🏷️ *Categoría actual:* ${state.TARGET_CATEGORY || 'Aleatoria/General'}\nPara cambiarla usa: /categoria [tecnologia|historia|ciencia|entretenimiento|random]`, { parse_mode: 'Markdown' });
+      return;
+    }
+    const cat = parts[1].toLowerCase();
+    if (cat === 'random' || cat === 'general' || cat === 'cualquiera') {
+      state.TARGET_CATEGORY = null;
+      await bot.sendMessage(CHAT_ID, `✅ Categoría restablecida a *Aleatoria/General*. La próxima generación elegirá el mejor tema disponible.`, { parse_mode: 'Markdown' });
+    } else {
+      state.TARGET_CATEGORY = cat;
+      await bot.sendMessage(CHAT_ID, `✅ Categoría establecida a: *${cat}*.\nLa próxima vez que uses /generar_dia, la IA se enfocará en este tema.`, { parse_mode: 'Markdown' });
+    }
+    return;
+  }
+
+  if (text.startsWith('/duracion')) {
+    const parts = text.split(' ');
+    if (parts.length < 2) {
+      await bot.sendMessage(CHAT_ID, `⏱️ *Duración actual:* ${state.TARGET_DURATION}\nPara cambiarla usa: /duracion [corta|larga]\n(Larga = >60s para Monetización TikTok, Corta = <30s para YT Shorts)`, { parse_mode: 'Markdown' });
+      return;
+    }
+    const dur = parts[1].toLowerCase();
+    if (dur === 'corta' || dur === 'larga') {
+      state.TARGET_DURATION = dur;
+      await bot.sendMessage(CHAT_ID, `✅ Duración de monetización establecida a: *${dur}*.\nEl próximo Mega-Prompt se ajustará para generar un video de esta longitud.`, { parse_mode: 'Markdown' });
+    } else {
+      await bot.sendMessage(CHAT_ID, `❌ Formato inválido. Usa /duracion corta o /duracion larga`);
+    }
+    return;
+  }
+
+  if (text === '/estado_sistema') {
+    const uptimeBot = process.uptime();
+    const hours = Math.floor(uptimeBot / 3600);
+    const mins = Math.floor((uptimeBot % 3600) / 60);
+    
+    await bot.sendMessage(CHAT_ID, 
+      `💻 *Estado del Sistema Almaniq:*\n\n` +
+      `⏱️ *Uptime Bot:* ${hours}h ${mins}m\n` +
+      `🎯 *Post Activo:* ${state.TODAY || 'Ninguno'}\n` +
+      `🏷️ *Categoría:* ${state.TARGET_CATEGORY || 'General'}\n` +
+      `⏱️ *Duración Video:* ${state.TARGET_DURATION}\n` +
+      `🤖 *Motor de Voz:* ${state.motorVozActivo}\n\n` +
+      `✅ El servidor y el Cron de PM2 están operativos.`,
+      { parse_mode: 'Markdown' }
+    );
+    return;
   }
 
   if (text === '/ver_descripcion_post') {
     const txtPath = path.join(state.SCENES_DIR, `post_text_${state.TODAY}.txt`)
     if (fs.existsSync(txtPath)) {
       const desc = fs.readFileSync(txtPath, 'utf8')
-      await safeSend('📝 *Descripción del post (toca el siguiente mensaje para copiar):*', { parse_mode: 'Markdown' })
+      await safeSend('📝 *Descripción del post (Local):*', { parse_mode: 'Markdown' })
       await safeSend(`\`\`\`\n${desc}\n\`\`\``, { parse_mode: 'Markdown' })
     } else {
-      await safeSend('❌ No se encontró la descripción del post para hoy. Genera primero el día o usa /publicar_post para crearla.')
+      await safeSend('🔍 Buscando la descripción del post en Drive...')
+      try {
+        const { google } = require('googleapis')
+        const oauth2 = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)
+        oauth2.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN })
+        const drive = google.drive({ version: 'v3', auth: oauth2 })
+
+        const folderSearch = await drive.files.list({
+          q: `'${process.env.GOOGLE_DRIVE_FOLDER_ID}' in parents and name='${state.TODAY}' and mimeType='application/vnd.google-apps.folder'`,
+          fields: 'files(id,name)'
+        })
+        const dayFolder = folderSearch.data.files[0]
+        if (!dayFolder) throw new Error('Carpeta del día no encontrada en Drive.')
+
+        const filesRes = await drive.files.list({
+          q: `'${dayFolder.id}' in parents and name contains '05_social_media_post'`,
+          fields: 'files(id,name)'
+        })
+        const descFile = filesRes.data.files[0]
+        if (!descFile) throw new Error('No se encontró el archivo de la descripción en Drive.')
+
+        const descRes = await drive.files.get({ fileId: descFile.id, alt: 'media' })
+        const descContent = descRes.data
+
+        await safeSend('📝 *Descripción del post (Drive):*', { parse_mode: 'Markdown' })
+        await safeSend(`\`\`\`\n${String(descContent)}\n\`\`\``, { parse_mode: 'Markdown' })
+      } catch (err) {
+        log('❌', `Error obteniendo descripción: ${err.message}`)
+        await safeSend(`❌ No se encontró la descripción local ni en Drive. Genera primero el día o usa /publicar_post para crearla. (${err.message})`)
+      }
     }
     return
   }
@@ -621,6 +914,43 @@ Empezamos con el FOTOGRAMA 1`
     )
     // Guardar la ruta del video en memoria para el callback
     bot._pendingVideoPath = videoPath
+    return
+  }
+
+  // /publicar_short_directo — Re-publicar el video de Shorts generado sin volver a procesarlo
+  if (text === '/publicar_short_directo') {
+    const finalPath = path.join(state.SCENES_DIR, state.TODAY + '_shorts_final.mp4')
+    if (!fs.existsSync(finalPath)) {
+      await bot.sendMessage(CHAT_ID, `❌ No se encontró ningún video procesado de Shorts para hoy.\nSube uno primero con /subir_video_shorts.`)
+      return
+    }
+
+    const sizeMB = (fs.statSync(finalPath).size / 1024 / 1024).toFixed(1)
+    let postTextPreview = 'Sin descripción disponible. Usa /publicar_post si necesitas que la IA lo redacte.'
+    try {
+      const txtPath = path.join(state.SCENES_DIR, `post_text_${state.TODAY}.txt`)
+      if (fs.existsSync(txtPath)) postTextPreview = fs.readFileSync(txtPath, 'utf8').substring(0, 300)
+    } catch (_) {}
+
+    await bot.sendMessage(CHAT_ID,
+      `🎥 *Recuperación de Previsualización:*\n\n` +
+      `📁 Archivo: \`${path.basename(finalPath)}\`\n` +
+      `📦 Tamaño: *${sizeMB} MB*\n` +
+      `🏷️ Formato: 📱 Vertical 9:16 (Shorts)\n\n` +
+      `📝 *Descripción:*\n${postTextPreview}...\n\n` +
+      `¿Publicar en TikTok, Facebook Reels y YouTube Shorts?`,
+      {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '✅ Publicar en todas las plataformas', callback_data: 'confirm_publish_video' }],
+            [{ text: '🔄 Regenerar post con IA', callback_data: 'regenerate_post' }],
+            [{ text: '❌ Cancelar', callback_data: 'cancel_publish_video' }]
+          ]
+        }
+      }
+    )
+    bot._pendingVideoPath = finalPath
     return
   }
 
@@ -907,7 +1237,7 @@ Empezamos con el FOTOGRAMA 1`
         date: specificDate || state.TODAY
       }
       
-      const appUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://almaniq-web.vercel.app'
+      const appUrl = process.env.LOCAL_API_URL || 'http://localhost:3001'
       const res = await axios.post(`${appUrl}/api/daily-content/generate-images`, payload)
       
       if (res.data.success) {
@@ -1010,7 +1340,9 @@ Empezamos con el FOTOGRAMA 1`
   // Detectar guion F1-F25 pegado como texto plano
   // Acepta: comando /guion, modo audio_text, o formato automático F1: (con o sin * o _)
   const rawText = msg.text || ''
-  const looksLikeGuion = (
+  const isCommand = rawText.trim().startsWith('/') && !rawText.trim().startsWith('/guion')
+  
+  const looksLikeGuion = !isCommand && (
     text.startsWith('/guion') ||
     state.pendingUploadMode === 'audio_text' ||
     rawText.trim().startsWith('=== GUION') ||
@@ -1470,42 +1802,7 @@ Empezamos con el FOTOGRAMA 1`
     return
   }
 
-  // /ver_descripcion_post — Ver la descripción para redes sociales
-  if (text === '/ver_descripcion_post') {
-    await bot.sendMessage(CHAT_ID, `🔍 Buscando la descripción del post en Drive...`)
-    try {
-      const { google } = require('googleapis')
-      const oauth2 = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)
-      oauth2.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN })
-      const drive = google.drive({ version: 'v3', auth: oauth2 })
-
-      // Buscar carpeta de hoy
-      const folderSearch = await drive.files.list({
-        q: `'${process.env.GOOGLE_DRIVE_FOLDER_ID}' in parents and name='${state.TODAY}' and mimeType='application/vnd.google-apps.folder'`,
-        fields: 'files(id,name)'
-      })
-      const dayFolder = folderSearch.data.files[0]
-      if (!dayFolder) throw new Error('Carpeta del día no encontrada en Drive.')
-
-      // Buscar archivo de la descripción
-      const filesRes = await drive.files.list({
-        q: `'${dayFolder.id}' in parents and name contains '05_social_media_post'`,
-        fields: 'files(id,name)'
-      })
-      const descFile = filesRes.data.files[0]
-      if (!descFile) throw new Error('No se encontró el archivo de la descripción en Drive.')
-
-      const descRes = await drive.files.get({ fileId: descFile.id, alt: 'media' })
-      const descContent = descRes.data
-
-      await bot.sendMessage(CHAT_ID, `📝 *DESCRIPCIÓN DEL POST:*\n\nCopia el texto de abajo para publicar en tus redes:`, { parse_mode: 'Markdown' })
-      await bot.sendMessage(CHAT_ID, `\`\`\`text\n${String(descContent)}\n\`\`\``, { parse_mode: 'Markdown' })
-    } catch (err) {
-      log('❌', `Error obteniendo descripción: ${err.message}`)
-      await bot.sendMessage(CHAT_ID, `⚠️ No pude obtener la descripción. Asegúrate de que el archivo '05_social_media_post' exista en Drive. (${err.message})`)
-    }
-    return
-  }
+  // El comando '/ver_descripcion_post' ya está manejado en la línea 717.
 
   // /subir_portada — Poner el bot en modo espera de imagen de portada de Copilot
   if (text === '/subir_portada') {

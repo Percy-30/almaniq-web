@@ -15,6 +15,9 @@ const state = {
   SCENES_DIR:  '',
   MANUAL_ACTIVE_POST: null, // Guarda el slug del post activado manualmente
 
+  TARGET_CATEGORY: null, // Si es null, elige al azar. Si no: 'tecnologia', 'historia', etc.
+  TARGET_DURATION: 'larga', // 'larga' (>60s) o 'corta' (<30s)
+
   sceneCounter:       0,
   totalScenes:        0,
   receivedScenes:     [],
@@ -51,7 +54,10 @@ state.syncActivePost = async function() {
     // 2. Fallback: buscar el post pendiente más antiguo (FIFO)
     const res = await axios.get(
       `${SUPABASE_URL}/rest/v1/daily_content?status=neq.publicado_todo&order=created_at.asc&limit=1`,
-      { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      { 
+        headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` },
+        timeout: 15000 
+      }
     )
     if (res.data && res.data.length > 0) {
       const activePost = res.data[0]
@@ -65,6 +71,27 @@ state.syncActivePost = async function() {
     console.error('Error en syncActivePost:', err.message)
     return false
   }
+}
+
+// Inicializar archivo de configuración de ensamblaje
+const CONFIG_FILE = path.join(SCENES_BASE_DIR, 'assembly_config.json')
+
+state.getAssemblyConfig = function() {
+  if (fs.existsSync(CONFIG_FILE)) {
+    try {
+      return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'))
+    } catch (_) {}
+  }
+  return { usePortada: true, useLogo: true, useOutro: true }
+}
+
+state.toggleAssemblyConfig = function(key) {
+  const cfg = state.getAssemblyConfig()
+  if (cfg.hasOwnProperty(key)) {
+    cfg[key] = !cfg[key]
+    fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2))
+  }
+  return cfg
 }
 
 module.exports = state

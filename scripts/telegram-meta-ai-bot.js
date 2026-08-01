@@ -16,6 +16,7 @@ const cron = require('node-cron');
 const trendScout = require('./bot/services/trend-scout');
 
 // 3. Importar Handlers Modulares
+const botInstance = require('./bot/utils/bot-instance');
 const registerCommands = require('./bot/handlers/commands');
 const registerMediaHandler = require('./bot/handlers/media');
 const registerCallbacks = require('./bot/handlers/callbacks');
@@ -34,12 +35,22 @@ process.on('unhandledRejection', (reason) => {
   log('x', 'unhandledRejection: ' + msg);
 });
 
+// Fix para Node 18+ EFATAL fetch failed
+process.env["NTBA_FIX_350"] = 1;
+
 // Inicializacion del Bot
 function initBot() {
   log('+', 'Iniciando Almaniq Bot (MODULAR)...');
   const bot = new TelegramBot(BOT_TOKEN, { 
-    polling: true
+    polling: true,
+    request: {
+      agentOptions: {
+        family: 4 // Forzar IPv4 para evitar EFATAL
+      }
+    }
   });
+
+  botInstance.init(bot, CHAT_ID);
 
   // Manejar errores de red de Telegram silenciosamente
   bot.on('polling_error', (error) => {

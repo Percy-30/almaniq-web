@@ -59,7 +59,7 @@ export async function POST(request: NextRequest) {
   console.log(`🚀 Iniciando generación de contenido para: ${today}`)
 
   try {
-    const body = await request.json().catch(() => ({}))
+    console.log("🚀 API /generate START - Received body:", JSON.stringify(body));
     let topicText = '';
     let historicalDateStr = '';
     let rawEventText = '';
@@ -239,7 +239,7 @@ export async function POST(request: NextRequest) {
 
     // 3. Generar guion + prompts con Groq — usar texto con fecha histórica real
     console.log(`🤖 Generando guion con Groq en modo: ${postType}...`)
-    const generated = await generateDailyContent(topicText, postType)
+    const generated = await generateDailyContent(topicText, postType, body.duration, body.category)
     console.log(`✅ Guion generado: ${generated.scenes.length} escenas`)
 
     // 4. Generar URLs de imágenes con Pollinations para cada fotograma (DESACTIVADO TEMPORALMENTE)
@@ -400,21 +400,29 @@ export async function POST(request: NextRequest) {
         const subtit     = copilotVars.subtitulo        || truncateAtWord(rawEventText, 200)
         const elemVisual = copilotVars.elemento_visual  || truncateAtWord(ephemerisTitleMatch, 100)
 
-        const fullCopilotPrompt = `Diseño profesional cinematográfico estilo Almaniq, miniatura destacada de YouTube y redes, formato panorámico 16:9.
+        const fullCopilotPrompt = `Diseño profesional cinematográfico, miniatura destacada de YouTube y redes, formato panorámico 16:9.
 
-MANTENER SIEMPRE LA MISMA IDENTIDAD VISUAL DE LA MARCA "Almaniq".
+MANTENER SIEMPRE LA MISMA ESTRUCTURA VISUAL PROFESIONAL DE LA MARCA "Almaniq".
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 CABECERA FIJA
 
-En la parte superior una terminal futurista mostrando:
-user@atpdev:~$ ./almaniq --today
-
-Debajo un gran título principal:
+En la parte superior, un elegante título principal:
 Almaniq
 
 Subtítulo:
-Descubre las mejores historias, curiosidades y tendencias día a día
+Descubre el mundo día a día
+
+La estructura de la cabecera debe permanecer exactamente igual en todas las imágenes.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+FONDO GENERAL (ADAPTAR AL CONTEXTO)
+
+El entorno, la iluminación y el ambiente deben ADAPTARSE COMPLETAMENTE al tema de la noticia o efeméride. 
+- Si es historia, usar estética de la época.
+- Si es ciencia/espacio, ambiente cósmico o laboratorio.
+- Si es cultura pop o noticias, un entorno vibrante y dinámico.
+Ambiente cinematográfico premium (8k, Unreal Engine 5 render style). Iluminación dramática y contrastes fuertes. Sin espacios vacíos.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 CONTENIDO VARIABLE
@@ -429,14 +437,56 @@ ELEMENTO VISUAL PRINCIPAL:
 ${elemVisual}
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+REGLA CRÍTICA DE FECHAS
+
+Mostrar claramente la siguiente fecha en el pie de imagen:
+FECHA ACTUAL: ${formattedDate}
+
+IMPORTANTE:
+- La FECHA ACTUAL debe aparecer únicamente en el pie de imagen.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 COMPOSICIÓN VISUAL
 
-Mostrar un arte cinematográfico hiperrealista adecuado al tema real (${postType === 'trend' ? 'Noticia de Última Hora / Tendencia Global' : 'Acontecimiento Histórico y Curiosidad'}): ${tituloMain}
-Composición visual limpia y cinematográfica con iluminación dramática y profesional.
-Todo el texto en español neutro, perfectamente legible.
+LADO IZQUIERDO
+Mostrar el protagonista/elemento principal: ${elemVisual}
+Retrato realista y cinematográfico integrado perfectamente en el fondo. El elemento debe ocupar aproximadamente el 35% de la imagen.
+
+CENTRO
+Mostrar en texto grande y perfectamente legible:
+${postType === 'trend' ? 'TENDENCIA GLOBAL' : 'EFEMÉRIDE DEL DÍA'}
+${tituloMain}
+${subtit}
+El texto debe ser el elemento dominante — aproximadamente el 40% de la composición.
+
+LADO DERECHO
+Elementos visuales complementarios que representen el impacto del tema. Si es una noticia mundial, incluir un globo terráqueo cinematográfico. Si es un evento específico, mostrar elementos representativos de esa historia — aproximadamente el 25% de la composición.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+BADGE SUPERIOR DERECHO
+
+Diseñar un badge o "sello" visual adaptado al tema. 
+Por ejemplo: "HISTORIA", "NOTICIA GLOBAL", "TECNOLOGÍA", etc.
+Estilo moderno y elegante.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PIE DE IMAGEN
 
 Fecha actual: ${formattedDate}
-© 2026 Almaniq | v0.1.0`
+© 2026 Almaniq | v0.1.0 |
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+REGLAS OBLIGATORIAS
+
+- Todo el texto debe estar completamente en español.
+- Todo el texto debe ser perfectamente legible.
+- Sin errores ortográficos.
+- No agregar textos aleatorios ni inventar fechas.
+- No agregar marcas de agua ni logotipos inventados.
+- No deformar letras ni cortar palabras.
+- Calidad profesional cinematográfica.
+- Estética consistente con el tema tratado.
+- Sin espacios vacíos.`;
 
         await uploadFileToDrive(Buffer.from(fullCopilotPrompt, 'utf-8'), `00_prompt_portada_copilot_${today}.txt`, 'text/plain', driveFolderId)
         ;(generated as any)._fullCopilotPrompt = fullCopilotPrompt
@@ -454,15 +504,18 @@ Fecha actual: ${formattedDate}
           ? `Dale, historia detrás de la tendencia de hoy: ${truncateAtWord(ephemerisTitleMatch, 110)}`
           : `Dale, historia de la efeméride del día ${historicalDateStr} - ${truncateAtWord(ephemerisTitleMatch, 110)}`;
 
+        const targetFrames = body.duration === 'corta' ? 12 : 25;
+        const targetMin = body.duration === 'corta' ? '1 min 0 seg' : '2 min 5 seg';
+
         const metaAIPrompt = `${metaHeader}
 
-Hazme 25 fotogramas animados sobre la historia de hoy.
+Hazme ${targetFrames} fotogramas animados sobre la historia de hoy.
 Estructura:
-Escena 1: Orígenes/Contexto - 5 fotogramas
-Escena 2: Desarrollo/Historia - 5 fotogramas  
-Escena 3: Impacto/Actualidad - 5 fotogramas
-Escena 4: Datos curiosos - 5 fotogramas
-Escena 5: Conclusión - 5 fotogramas
+Escena 1: Orígenes/Contexto - ${Math.ceil(targetFrames/5)} fotogramas
+Escena 2: Desarrollo/Historia - ${Math.ceil(targetFrames/5)} fotogramas  
+Escena 3: Impacto/Actualidad - ${Math.ceil(targetFrames/5)} fotogramas
+Escena 4: Datos curiosos - ${Math.floor(targetFrames/5)} fotogramas
+Escena 5: Conclusión - ${Math.floor(targetFrames/5)} fotogramas
 
 Por cada fotograma dame:
 1. Imagen con estilo cinematográfico, alta calidad
@@ -472,18 +525,18 @@ Por cada fotograma dame:
 Es VITAL que devuelvas la respuesta EXACTAMENTE con este formato:
 
 Me encanta la idea 🔥 
-25 fotogramas x 5 segundos = *video de 2 min 5 seg* con narración completa.
+${targetFrames} fotogramas x 5 segundos = *video de ${targetMin}* con narración completa.
 
 Aquí tienes *toda la narración para el audio del video*:
 
 ---
 
-*NARRACIÓN COMPLETA - 25 FOTOGRAMAS x 5 SEG*
+*NARRACIÓN COMPLETA - ${targetFrames} FOTOGRAMAS x 5 SEG*
 
 *ESCENA 1: [NOMBRE DE LA ESCENA]*
 *F1:* [Texto de la narración de 5 segundos]
 *F2:* [Texto de la narración de 5 segundos]
-(Y así sucesivamente hasta F25)
+(Y así sucesivamente hasta F${targetFrames})
 
 Empezamos con el FOTOGRAMA 1`;
 
@@ -540,10 +593,22 @@ Empezamos con el FOTOGRAMA 1`;
     // Actualizar Supabase con el ID de Drive y el prompt de portada
     const fullCopilotPrompt = (generated as any)._fullCopilotPrompt
     console.log('💾 Actualizando Supabase con el ID de Drive y prompt de portada...')
-    await updateDailyContent(saved.id, {
-      drive_folder_id: driveFolderId || null,
-      copilot_prompt: fullCopilotPrompt || null
-    })
+    try {
+      await updateDailyContent(saved.id, {
+        drive_folder_id: driveFolderId || null,
+        copilot_prompt: fullCopilotPrompt || null
+      })
+    } catch (updateErr: any) {
+      console.warn('⚠️ No se pudo actualizar el ID de Drive o copilot_prompt en Supabase (puede faltar la columna):', updateErr.message || updateErr)
+      // Intentar actualizar solo el drive_folder_id como fallback
+      try {
+        await updateDailyContent(saved.id, {
+          drive_folder_id: driveFolderId || null
+        })
+      } catch (fallbackErr) {
+        console.warn('⚠️ Tampoco se pudo actualizar drive_folder_id:', fallbackErr)
+      }
+    }
 
     console.log(`✅ Proceso completado exitosamente para el día: ${saved.date}`)
 
@@ -554,7 +619,7 @@ Empezamos con el FOTOGRAMA 1`;
       scenes_count: scenesWithImages.length,
       status: 'imagenes_listas',
     })
-  } catch (error) {
+  } catch (error: any) {
     console.error('❌ Error en cron/generate:', error)
 
     // Marcar como error en Supabase para visibility
@@ -563,10 +628,12 @@ Empezamos con el FOTOGRAMA 1`;
       await supabaseServer.from('daily_content').update({ status: 'error' }).eq('date', today)
     } catch {}
 
+    const errorDetails = error?.message || error?.details || (typeof error === 'string' ? error : 'Unknown error')
+
     return NextResponse.json(
       {
         error: 'Generation failed',
-        details: error instanceof Error ? error.message : 'Unknown error',
+        details: errorDetails,
       },
       { status: 500 }
     )

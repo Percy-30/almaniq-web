@@ -17,6 +17,9 @@ async function scoutGoogleTrends() {
     log('+', 'Buscando tendencias en Google Trends...');
     try {
         const res = await googleTrends.dailyTrends({ geo: 'US' }); // US usually has the most tech news
+        if (typeof res === 'string' && res.trim().startsWith('<')) {
+            throw new Error('Google Trends bloqueó la solicitud temporalmente (retornó HTML).');
+        }
         const data = JSON.parse(res);
         const trendingSearchesDays = data.default.trendingSearchesDays;
         
@@ -89,6 +92,29 @@ async function scoutGoogleNewsRSS() {
 }
 
 /**
+ * Scout Reddit (Viral alternative to Twitter)
+ */
+async function scoutRedditTrends() {
+    log('+', 'Buscando tendencias virales en Reddit (/r/popular)...');
+    try {
+        const res = await axios.get('https://www.reddit.com/r/popular/top.json?limit=10&t=day', {
+            headers: { 'User-Agent': 'AlmaniqBot/1.0 (Windows NT 10.0; Win64; x64)' }
+        });
+        const posts = res.data.data.children || [];
+        
+        return posts.map(post => ({
+            source: 'reddit',
+            topic: post.data.title,
+            volume: post.data.ups || 0,
+            raw_payload: { description: post.data.selftext || '' }
+        }));
+    } catch (err) {
+        log('x', 'Error en Reddit: ' + err.message);
+        return [];
+    }
+}
+
+/**
  * Evaluate and curate trend with Groq
  */
 async function curateTrendWithGroq(topic, rawPayload) {
@@ -105,8 +131,8 @@ Contexto: "${summary}"
 Responde SOLO en formato JSON con la siguiente estructura, sin texto adicional ni backticks de markdown:
 {
   "editorial_angle": "Un enfoque único o perspectiva interesante para un video sobre esto",
-  "safety_flag": false, 
-  "safety_reason": "Si safety_flag es true, explica por qué es inapropiado (violencia, política fuerte, etc). Si es false, vacío",
+  "safety_flag": true, 
+  "safety_reason": "CRÍTICO: Si la noticia menciona muertes, desastres naturales, accidentes, guerras, violencia, tragedias de figuras públicas o política extremadamente divisiva, pon true y explica por qué. Almaniq es de ENTRETENIMIENTO. Si es 100% seguro (tecnología, curiosidad, cine, ciencia, farándula sana), pon false y deja esto vacío.",
   "originality_score": 0.0 // REEMPLAZA ESTE 0.0 POR UN NÚMERO DECIMAL DEL 1.0 AL 10.0 BASADO EN QUÉ TAN VIRAL Y FASCINANTE ES
 }
 `;
@@ -136,8 +162,9 @@ async function runScout() {
     const googleTrendsData = await scoutGoogleTrends();
     const newsApiData = await scoutNewsAPI();
     const rssData = await scoutGoogleNewsRSS();
+    const redditData = await scoutRedditTrends();
     
-    const allTrends = [...googleTrendsData, ...newsApiData, ...rssData];
+    const allTrends = [...googleTrendsData, ...newsApiData, ...rssData, ...redditData];
     log('+', `Se encontraron ${allTrends.length} tendencias brutas.`);
     
     let processedCount = 0;
@@ -184,6 +211,8 @@ async function runScout() {
             // Auto-aprobar si es seguro y tiene buen score
             if (!curation.safety_flag && curation.originality_score >= 7.0) {
                 await supabase.from('trends').update({ status: 'approved' }).eq('id', insertedTrend.id);
+            } else if (curation.safety_flag) {
+                await supabase.from('trends').update({ status: 'rejected' }).eq('id', insertedTrend.id);
             } else {
                 await supabase.from('trends').update({ status: 'rejected' }).eq('id', insertedTrend.id);
             }
