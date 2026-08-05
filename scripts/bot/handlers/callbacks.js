@@ -178,6 +178,15 @@ module.exports = function registerCallbacks(bot) {
     }
 
     // Eliminar un post de la cola de producción
+    if (data.startsWith('escenas_')) {
+      const slug = data.replace('escenas_', '');
+      await bot.answerCallbackQuery(callbackQuery.id, { text: '🎬 Cargando escenas...' });
+      if (typeof bot.enviarEscenasDeHoy === 'function') {
+        await bot.enviarEscenasDeHoy(slug);
+      }
+      return;
+    }
+
     if (data.startsWith('del_post_')) {
       const slug = data.replace('del_post_', '');
       await bot.answerCallbackQuery(callbackQuery.id, { text: `🗑️ Eliminando ${slug}...` });
@@ -425,7 +434,7 @@ module.exports = function registerCallbacks(bot) {
         log('💡', 'YOUTUBE_REFRESH_TOKEN en bot: ' + (process.env.YOUTUBE_REFRESH_TOKEN ? 'PRESENTE' : 'UNDEFINED'))
 
         // Cargar descripción corta
-        let postText = 'Almaniq - Efeméride tecnológica del día \n\n▶️ youtube.com/@Almaniq\n🎵 tiktok.com/@Almaniq\n📱 facebook.com/Almaniq\n\n#Almaniq #ATPDev #Tecnologia';
+        let postText = 'Almaniq - Efeméride tecnológica del día \n\n🌐 almaniq.atpdev.dev\n▶️ youtube.com/@Almaniq\n🎵 tiktok.com/@Almaniq\n📱 facebook.com/Almaniq\n\n#Almaniq #ATPDev #Tecnologia';
         let tiktokText = postText;
         let fbReelText = postText;
         let ytShortText = postText;

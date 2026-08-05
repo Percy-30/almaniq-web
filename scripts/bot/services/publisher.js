@@ -139,11 +139,11 @@ async function publishToTikTok(videoPath, title) {
   if (!accessToken) throw new Error('No hay access_token guardado en Supabase para TikTok.');
 
   const videoSize = fs.statSync(videoPath).size
-  let chunkSize = 30 * 1024 * 1024; // 30 MB por chunk
-  if (videoSize < chunkSize) {
-    chunkSize = videoSize;
-  }
-  const totalChunks = Math.ceil(videoSize / chunkSize);
+  let chunkSize = videoSize;
+    if (videoSize > 60 * 1024 * 1024) {
+      chunkSize = 60 * 1024 * 1024;
+    }
+    const totalChunks = Math.ceil(videoSize / chunkSize);
 
   // Función envoltorio para intentar llamar a la API y refrescar si falla
   async function callInitApi(token) {

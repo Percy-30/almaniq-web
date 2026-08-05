@@ -1071,7 +1071,7 @@ REGLAS OBLIGATORIAS
           '[REFLEXIÓN — 2-3 frases conectando el evento con el presente digital]',
           '',
           '🌍 Más historias tecnológicas:',
-          'https://code-history-day-web-alpha.vercel.app',
+          'https://codehistory.atpdev.dev',
           '',
           '▶️ youtube.com/@Almaniq',
           '',
@@ -1103,7 +1103,7 @@ REGLAS OBLIGATORIAS
         `🚀 Almaniq | Efeméride Tecnológica del Día\n\n` +
         `📅 ${state.TODAY}\n\n` +
         `Descubre la historia tecnológica de hoy en Almaniq.\n\n` +
-        `🌍 Más historias tecnológicas:\nhttps://code-history-day-web-alpha.vercel.app\n\n` +
+        `🌍 Más historias tecnológicas:\nhttps://codehistory.atpdev.dev\n\n` +
         `▶️ youtube.com/@Almaniq\n\n` +
         `🎵 tiktok.com/@Almaniq\n\n` +
         `📱 facebook.com/Almaniq\n\n` +
@@ -1139,28 +1139,55 @@ REGLAS OBLIGATORIAS
       parse_mode: 'HTML'
     })
 
-    // Enviar el texto completo del post como mensaje independiente (sin límite de 1024 chars)
-    // Dividir si supera 4096 chars (límite de Telegram por mensaje)
-    const MAX_MSG = 4000
-    if (fullPostText.length <= MAX_MSG) {
-      await bot.sendMessage(CHAT_ID, `📝 <b>Texto completo del post:</b>\n\n${fullPostText}`, { parse_mode: 'HTML' })
-    } else {
-      // Enviar en partes
-      await bot.sendMessage(CHAT_ID, `📝 <b>Texto completo del post (parte 1/2):</b>\n\n${fullPostText.substring(0, MAX_MSG)}`, { parse_mode: 'HTML' })
-      await bot.sendMessage(CHAT_ID, `📝 <b>(parte 2/2):</b>\n\n${fullPostText.substring(MAX_MSG)}`, { parse_mode: 'HTML' })
+    // Extraer partes para cada red social
+    let fbText = fullPostText;
+    let ttText = '';
+    let ytText = '';
+    
+    if (fullPostText.includes('=== 📱 FACEBOOK ===')) {
+      const parts = fullPostText.split('=== 📱 FACEBOOK ===');
+      if (parts.length > 1) {
+        const rest = parts[1];
+        fbText = rest.split('=== 🎵 TIKTOK ===')[0].trim();
+        
+        if (rest.includes('=== 🎵 TIKTOK ===')) {
+          const ttParts = rest.split('=== 🎵 TIKTOK ===')[1];
+          ttText = ttParts.split('=== ▶️ YOUTUBE COMMUNITY ===')[0].trim();
+          
+          if (ttParts.includes('=== ▶️ YOUTUBE COMMUNITY ===')) {
+            ytText = ttParts.split('=== ▶️ YOUTUBE COMMUNITY ===')[1].trim();
+          }
+        }
+      }
+    }
+
+    const escapeHTML = (str) => (str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    await bot.sendMessage(CHAT_ID, `📝 <b>Texto de Facebook (EL ÚNICO QUE SE PUBLICARÁ):</b>\n\n${escapeHTML(fbText)}`, { parse_mode: 'HTML' });
+    
+    if (ttText || ytText) {
+      let otherText = '';
+      if (ttText) otherText += `=== 🎵 TIKTOK ===\n${ttText}\n\n`;
+      if (ytText) otherText += `=== ▶️ YOUTUBE COMMUNITY ===\n${ytText}`;
+      
+      const MAX_MSG = 4000;
+      if (otherText.length <= MAX_MSG) {
+        await bot.sendMessage(CHAT_ID, `📌 <b>Otros textos generados (para que los copies manualmente):</b>\n<pre>${escapeHTML(otherText)}</pre>`, { parse_mode: 'HTML' });
+      }
     }
 
     // Botones de acción
     await bot.sendMessage(CHAT_ID,
-      `¿Publicar este post en Facebook?`,
+      `¿Publicar <b>SÓLO EL TEXTO DE FACEBOOK</b> en tu página oficial?`,
       {
         reply_markup: {
           inline_keyboard: [
-            [{ text: '✅ Publicar post', callback_data: 'confirm_publish_post' }],
+            [{ text: '✅ Publicar en Facebook', callback_data: 'confirm_publish_post' }],
             [{ text: '🔄 Regenerar post con IA', callback_data: 'regenerate_post' }],
             [{ text: '❌ Cancelar', callback_data: 'cancel_publish_post' }]
           ]
-        }
+        },
+        parse_mode: 'HTML'
       }
     )
     return
@@ -1190,11 +1217,33 @@ REGLAS OBLIGATORIAS
     }
     const slugToDelete = parts[1].trim()
     try {
-      await axios.delete(
-        `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${encodeURIComponent(slugToDelete)}`,
-        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
-      )
-      await bot.sendMessage(CHAT_ID, `🗑️ <b>Post eliminado de la cola:</b>\n<code>${escapeHTML(slugToDelete)}</code>`, { parse_mode: 'HTML' })
+        // 1. Obtener el ephemeris_text para revertir la tendencia
+        try {
+          const dcRes = await axios.get(
+            `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${encodeURIComponent(slugToDelete)}&select=ephemeris_text`,
+            { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+          );
+          if (dcRes.data && dcRes.data.length > 0 && dcRes.data[0].ephemeris_text) {
+             const ephemerisText = dcRes.data[0].ephemeris_text;
+             const baseTopic = ephemerisText.split('(Fuente')[0].trim();
+             const searchTopic = baseTopic.substring(0, 40);
+             if (searchTopic) {
+               await axios.patch(
+                 `${SUPABASE_URL}/rest/v1/trends?topic=ilike.*${encodeURIComponent(searchTopic)}*&status=eq.published`,
+                 { status: 'approved' },
+                 { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+               );
+             }
+          }
+        } catch(err) {
+          console.error("Error intentando revertir la tendencia", err.message);
+        }
+
+        await axios.delete(
+          `${SUPABASE_URL}/rest/v1/daily_content?date=eq.${encodeURIComponent(slugToDelete)}`,
+          { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+        )
+        await bot.sendMessage(CHAT_ID, `🗑️ <b>Post eliminado de la cola (y devuelto al catálogo):</b>\n<code>${escapeHTML(slugToDelete)}</code>`, { parse_mode: 'HTML' })
       if (state.MANUAL_ACTIVE_POST === slugToDelete) {
         state.MANUAL_ACTIVE_POST = null
         await state.syncActivePost()

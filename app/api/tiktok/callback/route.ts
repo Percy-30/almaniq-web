@@ -27,7 +27,7 @@ export async function GET(request: Request) {
 
   const TIKTOK_CLIENT_KEY = process.env.TIKTOK_CLIENT_KEY;
   const TIKTOK_CLIENT_SECRET = process.env.TIKTOK_CLIENT_SECRET;
-  const baseUrl = process.env.NEXTAUTH_URL || 'https://almaniq-web.vercel.app';
+  const baseUrl = process.env.NEXTAUTH_URL || 'https://almaniq.atpdev.dev';
   const REDIRECT_URI = process.env.TIKTOK_REDIRECT_URI || `${baseUrl}/api/tiktok/callback`;
   const SUPABASE_URL = process.env.SUPABASE_URL;
   const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
