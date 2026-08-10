@@ -6,15 +6,20 @@ import { XLogo } from "@/components/ui/x-logo"
 import { getCloseTabCommand, getOSInfo } from "@/lib/browser-utils"
 import { getTodayEphemeris, formatEphemerisForDisplay } from "@/lib/ephemerides"
 import type { Ephemeris } from "@/app/api/ephemerides/route"
-import type { DailyContent } from "@/lib/daily-content"
+
+type CatalogData = {
+  date: string;
+  ephemeris: { year: number; event: string } | null;
+  approvedTrends: Array<{ id: string; topic: string; score: number; reason: string }>;
+  rejectedTrends: Array<{ id: string; topic: string; reason: string }>;
+  pendingTrends: Array<{ id: string; topic: string; source: string }>;
+}
 
 export default function AlmaniqWeb() {
-  const [activeTab, setActiveTab] = useState<"ephemeris" | "trends" | "history">("ephemeris")
+  const [activeTab, setActiveTab] = useState<"ephemeris" | "trends">("ephemeris")
   const [currentTime, setCurrentTime] = useState("")
   const [todayEphemeris, setTodayEphemeris] = useState<Ephemeris | null>(null)
-  const [trendsHistory, setTrendsHistory] = useState<DailyContent[]>([])
-  const [selectedContent, setSelectedContent] = useState<DailyContent | null>(null)
-  const [searchQuery, setSearchQuery] = useState("")
+  const [catalogData, setCatalogData] = useState<CatalogData | null>(null)
   
   const [displayText, setDisplayText] = useState("")
   const [isTyping, setIsTyping] = useState(true)
@@ -55,16 +60,11 @@ export default function AlmaniqWeb() {
         const ephemeris = await getTodayEphemeris()
         setTodayEphemeris(ephemeris)
 
-        // 2. Fetch Trends History from /api/daily-content
-        const historyRes = await fetch("/api/daily-content?history=1&limit=30").catch(() => null)
-        if (historyRes && historyRes.ok) {
-          const json = await historyRes.json()
-          if (json.data && Array.isArray(json.data)) {
-            setTrendsHistory(json.data)
-            if (json.data.length > 0) {
-              setSelectedContent(json.data[0])
-            }
-          }
+        // 2. Fetch Catalog Data (mimicking Telegram bot format)
+        const catalogRes = await fetch("/api/trends/catalog").catch(() => null)
+        if (catalogRes && catalogRes.ok) {
+          const json = await catalogRes.json()
+          setCatalogData(json)
         }
       } catch (err) {
         console.error("Error cargando contenido de Almaniq:", err)
@@ -115,15 +115,7 @@ export default function AlmaniqWeb() {
     window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`, "_blank")
   }
 
-  // Filtered trends for catalog
-  const filteredTrends = trendsHistory.filter((item) => {
-    if (!searchQuery.trim()) return true
-    const q = searchQuery.toLowerCase()
-    return (
-      item.ephemeris_text.toLowerCase().includes(q) ||
-      item.date.toLowerCase().includes(q)
-    )
-  })
+  // Clean URL handling for X/WhatsApp share is below
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans relative overflow-x-hidden selection:bg-emerald-500/30 selection:text-emerald-300">
@@ -190,16 +182,6 @@ export default function AlmaniqWeb() {
               <Flame className="w-3.5 h-3.5" />
               <span>Tendencias Virales</span>
             </button>
-            <button
-              onClick={() => setActiveTab("history")}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-all ${
-                activeTab === "history"
-                  ? "bg-emerald-500 text-slate-950 font-bold shadow-md shadow-emerald-500/20"
-                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
-              }`}
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>Catálogo</span>
             </button>
           </nav>
 
@@ -340,151 +322,105 @@ export default function AlmaniqWeb() {
         {/* TAB 2: TENDENCIAS VIRALES (FORMATO TELEGRAM) */}
         {activeTab === "trends" && (
           <div className="space-y-6">
-            <div className="p-6 rounded-3xl bg-slate-900/80 border border-slate-800 backdrop-blur-xl">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-                <div>
-                  <div className="flex items-center gap-2 text-emerald-400 text-xs font-mono font-semibold uppercase tracking-wider">
-                    <Flame className="w-4 h-4" />
-                    <span>CATÁLOGO DE TENDENCIAS & TELEGRAM</span>
-                  </div>
-                  <h2 className="text-xl font-bold text-white mt-1">
-                    Últimas Historias Curadas por Almaniq Bot
-                  </h2>
-                </div>
-                {/* Search Bar */}
-                <div className="relative">
-                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    placeholder="Buscar tendencia o fecha..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-9 pr-4 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-emerald-500/50 w-full md:w-64 transition-all"
-                  />
-                </div>
+            <div className="p-6 rounded-3xl bg-slate-900/80 border border-slate-800 backdrop-blur-xl font-mono text-sm leading-relaxed text-slate-300">
+              <div className="flex items-center gap-2 text-emerald-400 text-xs font-semibold uppercase tracking-wider mb-6 pb-4 border-b border-slate-800">
+                <Flame className="w-4 h-4" />
+                <span>ALMANIQ CONTROL</span>
               </div>
-
-              {/* Trends List / Grid */}
+              
               {isLoading ? (
-                <div className="py-12 text-center text-slate-400 text-xs flex justify-center items-center gap-2">
-                  <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
-                  <span>Cargando tendencias desde la base de datos...</span>
+                <div className="py-12 text-center text-slate-400 flex flex-col items-center gap-4">
+                  <RefreshCw className="w-6 h-6 animate-spin text-emerald-400" />
+                  <span>🔍 Buscando catálogo de efemérides y tendencias de hoy...</span>
                 </div>
-              ) : filteredTrends.length === 0 ? (
-                <div className="py-12 text-center text-slate-400 text-xs">
-                  No se encontraron tendencias registradas en el catálogo.
-                </div>
+              ) : error ? (
+                <div className="text-rose-400 py-4">{error}</div>
+              ) : !catalogData ? (
+                <div className="text-slate-400 py-4">No se pudo cargar el catálogo de tendencias.</div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {filteredTrends.map((item) => (
-                    <div
-                      key={item.id}
-                      onClick={() => setSelectedContent(item)}
-                      className={`p-5 rounded-2xl border transition-all cursor-pointer ${
-                        selectedContent?.id === item.id
-                          ? "bg-emerald-950/30 border-emerald-500/50 shadow-lg shadow-emerald-500/10"
-                          : "bg-slate-950/60 border-slate-800/80 hover:border-slate-700"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-medium">
-                          📅 {item.date}
-                        </span>
-                        <span
-                          className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
-                            item.status === "publicado_todo" || item.status === "publicado_youtube"
-                              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
-                              : "bg-amber-500/10 text-amber-400 border-amber-500/30"
-                          }`}
-                        >
-                          {item.status}
-                        </span>
+                <div className="space-y-8 animate-in fade-in duration-500">
+                  <div className="text-emerald-300 font-bold text-base bg-emerald-950/30 p-3 rounded-lg border border-emerald-500/20">
+                    🌟 CATÁLOGO Y SELECCIÓN DE CONTENIDO ({catalogData.date}):
+                  </div>
+
+                  {/* Section 1: Ephemeris */}
+                  <div className="space-y-2">
+                    <div className="font-bold text-slate-200">
+                      📜 1. Efeméride Histórica: <span className="text-emerald-400">✅ (Generada)</span>
+                    </div>
+                    {catalogData.ephemeris ? (
+                      <div className="pl-6 text-slate-400 border-l-2 border-slate-800 ml-2">
+                        &quot;{catalogData.ephemeris.year}: {catalogData.ephemeris.event.substring(0, 120)}...&quot;
                       </div>
-                      <p className="text-xs text-slate-200 line-clamp-3 leading-relaxed font-sans">
-                        {item.ephemeris_text}
-                      </p>
-                      <div className="mt-3 flex items-center justify-between text-[11px] text-emerald-400 font-semibold pt-2 border-t border-slate-900">
-                        <span>Ver detalles de publicación →</span>
-                        {item.drive_video_url && <span>🎥 Video listo</span>}
+                    ) : (
+                      <div className="pl-6 text-rose-400 border-l-2 border-slate-800 ml-2">
+                        No hay efeméride generada para hoy.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Section 2: Approved Trends */}
+                  <div className="space-y-3">
+                    <div className="font-bold text-slate-200">
+                      📈 2. Tendencias Virales Curadas (Por Originalidad):
+                    </div>
+                    <div className="pl-6 space-y-2">
+                      {catalogData.approvedTrends.length > 0 ? (
+                        catalogData.approvedTrends.map((trend, i) => (
+                          <div key={trend.id} className="flex gap-2 text-slate-300">
+                            <span className="text-slate-500">{i + 1}.</span>
+                            <div>
+                              <span className="text-emerald-400">✅</span> {trend.topic}{" "}
+                              <span className="text-emerald-500/70 text-xs">(Score: {trend.score})</span>
+                              <div className="text-xs text-slate-500 mt-1 pl-6">↳ {trend.reason}</div>
+                            </div>
+                          </div>
+                        ))
+                      ) : (
+                        <div className="text-slate-500 italic">No hay tendencias curadas disponibles aún.</div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Section 3: Rejected Trends */}
+                  {catalogData.rejectedTrends.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="font-bold text-amber-400">
+                        ⚠️ Alertas y Noticias Delicadas (Descartadas por IA):
+                      </div>
+                      <div className="pl-6 space-y-1">
+                        {catalogData.rejectedTrends.map((trend) => (
+                          <div key={trend.id} className="flex gap-2 text-slate-400">
+                            <span className="text-rose-400">- 🚨</span>
+                            <span>
+                              {trend.topic} <span className="text-xs text-slate-500 ml-2">({trend.reason})</span>
+                            </span>
+                          </div>
+                        ))}
                       </div>
                     </div>
-                  ))}
+                  )}
+
+                  {/* Section 4: Pending Trends */}
+                  {catalogData.pendingTrends.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="font-bold text-slate-400">
+                        ⏳ Pendientes de curaduría:
+                      </div>
+                      <div className="pl-6 space-y-1">
+                        {catalogData.pendingTrends.map((trend) => (
+                          <div key={trend.id} className="flex gap-2 text-slate-500">
+                            <span>-</span>
+                            <span>
+                              {trend.topic} <span className="text-xs opacity-50">[{trend.source}]</span>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
-
-            {/* Selected Content Inspector Modal / Box */}
-            {selectedContent && (
-              <div className="p-6 rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900/90 to-slate-950 border border-emerald-500/30 shadow-2xl">
-                <div className="flex items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-800">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-5 h-5 text-emerald-400" />
-                    <h3 className="font-bold text-white text-base">
-                      Detalles de la Historia seleccionada ({selectedContent.date})
-                    </h3>
-                  </div>
-                  <button
-                    onClick={() => handleShareX(selectedContent.ephemeris_text)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-xs font-semibold hover:bg-emerald-500/20 transition-all"
-                  >
-                    <XLogo size={12} />
-                    <span>Compartir</span>
-                  </button>
-                </div>
-
-                <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 text-xs font-mono text-emerald-300 leading-relaxed whitespace-pre-wrap mb-4">
-                  {selectedContent.ephemeris_text}
-                </div>
-
-                {selectedContent.scenes && Array.isArray(selectedContent.scenes) && selectedContent.scenes.length > 0 && (
-                  <div>
-                    <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2 font-mono">
-                      Escenas del Video Narrado:
-                    </h4>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                      {selectedContent.scenes.map((scene, idx) => (
-                        <div key={idx} className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-[11px]">
-                          <div className="text-emerald-400 font-bold mb-1">
-                            {scene.title || `Escena ${idx + 1}`} ({scene.time_range})
-                          </div>
-                          <p className="text-slate-300 text-[11px] leading-relaxed">{scene.narration}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 3: CATÁLOGO HISTÓRICO */}
-        {activeTab === "history" && (
-          <div className="p-6 rounded-3xl bg-slate-900/80 border border-slate-800 backdrop-blur-xl space-y-6">
-            <div className="flex items-center gap-3">
-              <BookOpen className="w-6 h-6 text-emerald-400" />
-              <div>
-                <h2 className="text-xl font-bold text-white">Catálogo Completo de Historias</h2>
-                <p className="text-xs text-slate-400">
-                  Explora todas las efemérides y curiosidades procesadas por Almaniq.
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {trendsHistory.slice(0, 15).map((item, index) => (
-                <div
-                  key={item.id || index}
-                  className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 hover:border-emerald-500/40 transition-all"
-                >
-                  <div className="text-[10px] font-mono text-emerald-400 mb-1">
-                    {item.date}
-                  </div>
-                  <p className="text-xs text-slate-300 line-clamp-4 leading-relaxed font-sans">
-                    {item.ephemeris_text}
-                  </p>
-                </div>
-              ))}
             </div>
           </div>
         )}
