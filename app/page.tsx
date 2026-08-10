@@ -182,7 +182,6 @@ export default function AlmaniqWeb() {
               <Flame className="w-3.5 h-3.5" />
               <span>Tendencias Virales</span>
             </button>
-            </button>
           </nav>
 
           {/* Status & Clock */}
