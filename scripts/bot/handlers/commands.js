@@ -172,6 +172,7 @@ module.exports = function registerCommands(bot) {
       await bot.sendMessage(CHAT_ID, `⚙️ Paso 1/3 — Generando guión con Groq AI...`)
       const cronRes = await axios.post(`${appUrl}/api/cron/generate`, cronPayload, {
         headers: {
+          'x-vercel-cron': '1',
           'Authorization': `Bearer ${process.env.CRON_SECRET || 'dev-secret-change-in-production'}`,
           'x-cron-secret': process.env.CRON_SECRET || 'dev-secret-change-in-production'
         },
@@ -357,11 +358,15 @@ Empezamos con el FOTOGRAMA 1`
       }
 
     } catch (err) {
-      log('❌', `Error en /generar_dia: ${err.message}`)
-      if (err.message.includes('ECONNREFUSED')) {
-        await bot.sendMessage(CHAT_ID, `❌ *Error de conexión:* El servidor web (Next.js) no está corriendo.\n\nPor favor, ejecuta \`npm run dev\` en otra terminal o usa el script \`run-all.bat\` para iniciar la web y el bot juntos.`, { parse_mode: 'Markdown' })
+      const errorMsg = err.message || String(err)
+      const fetchErrorMsg = err.cause?.message || errorMsg
+      log('❌', `Error en /generar_dia: ${errorMsg} - ${fetchErrorMsg}`)
+      
+      if (errorMsg.includes('ECONNREFUSED') || errorMsg.includes('fetch failed') || fetchErrorMsg.includes('ECONNREFUSED')) {
+        await bot.sendMessage(CHAT_ID, `❌ *Error de conexión:* El servidor web (Next.js) de Almaniq no está corriendo en el puerto 3001.\n\nPor favor, ejecuta \`npm run dev\` en la terminal de almaniq-web, o configura \`LOCAL_API_URL=https://almaniq.atpdev.dev\` en el archivo \`.env.local\` si quieres usar el servidor en producción.`, { parse_mode: 'Markdown' })
       } else {
-        await bot.sendMessage(CHAT_ID, `❌ Error generando el día: ${err.response?.data?.details || err.message}`)
+        const details = err.response?.data?.details || err.response?.data?.error || errorMsg;
+        await bot.sendMessage(CHAT_ID, `❌ Error generando el día: ${details}`)
       }
     }
   }

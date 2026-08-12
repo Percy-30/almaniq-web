@@ -651,3 +651,6 @@ Empezamos con el FOTOGRAMA 1`;
 export async function GET(request: NextRequest) {
   return POST(request)
 }
+
+export const maxDuration = 60;
+

@@ -1,17 +1,6 @@
 module.exports = {
   apps: [
     {
-      name: 'almaniq-web',
-      script: 'node_modules/next/dist/bin/next',
-      interpreter: 'node',
-      args: 'start -p 3001',
-      cwd: './',
-      watch: false,
-      env: {
-        NODE_ENV: 'production'
-      }
-    },
-    {
       name: 'almaniq-telegram-bot',
       script: './scripts/telegram-meta-ai-bot.js',
       cwd: './',
